@@ -1,19 +1,17 @@
-Vela 0.2 • iPhone • iOS 18.4 ou posterior
+Vela 0.3 • iPhone
 
-Instale o IPA pelo Sideloadly usando a mesma conta e o mesmo identificador da versão anterior. O pacote do GitHub Actions vem sem assinatura. No iOS 26 ou posterior a barra usa UIGlassEffect. Em versões anteriores usa o material translúcido do sistema.
+Toque nos quadrados sobrepostos para ver as abas, em + para abrir o Google ou no X da prévia para fechar a aba. Se fechar a última, o Vela abre o Google. O app mantém no iPhone a sessão, os sites recentes, os termos pesquisados, favoritos, páginas para ler e abas fechadas. A posição vertical é aproximada em páginas dinâmicas. Não são restaurados formulários, vídeos ou o histórico de navegação interno de cada aba.
 
-Toque no domínio para editar o endereço inteiro ou pesquisar pelo DuckDuckGo. Use as setas diagonais para entrar em tela cheia e toque uma vez com três dedos ao mesmo tempo para sair. O iOS controla o indicador inferior e pode reservar gestos de acessibilidade.
+Toque no domínio para acessar Preferidos, Visualizados recentemente, Sugestões, Lista de leitura e Abas fechadas recentemente. Mantenha um item pressionado para removê-lo. Ao digitar, aparecem resultados locais. Ative Sugestões do Google no menu de três linhas se quiser enviar o texto digitado ao Google. A busca usa google.com. Os ícones são solicitados diretamente aos respectivos sites.
+
+As setas diagonais abrem a tela cheia. Toque uma vez com três dedos para sair. O iOS controla o indicador inferior. No iOS 26 ou posterior a barra usa Liquid Glass, em versões anteriores usa material translúcido.
+
+Menu da página
+O zoom é salvo por site. A tradução abre o Google Tradutor em outra aba após confirmação. Me avisar usa notificações locais. A Lista de Leitura salva links, sem cópia offline. Reproduzir animações retoma animações web controláveis por JavaScript e SVG. Ocultar itens vale até recarregar a página. Mostrar itens ocultos restaura os elementos ou cancela a seleção. Conteúdo dentro de quadros de outros sites pode não responder.
 
 Extensões
-1. Salve Teste.zip no app Arquivos sem extrair o conteúdo.
-2. Abra https://example.com e toque na peça de quebra-cabeça. Escolha Importar ZIP e selecione Teste.zip. Confira o domínio e toque em Instalar. A página deve ficar azul-escura, com título verde-água.
-3. Feche o Vela e abra de novo. A extensão deve continuar ativa. Para removê-la, toque na peça, no nome e em Remover.
-4. Para outras extensões, use um ZIP com manifest.json na raiz. A opção Abrir extensão aparece quando há uma ação disponível. Consulte também as mensagens de erro no menu da extensão.
-
-Instale apenas pacotes confiáveis. Uma extensão pode ler e modificar dados em todos os sites autorizados. O acesso continua até a remoção. Remover recarrega a página, mas não reverte mudanças salvas pela extensão em sites.
-
-Limites
-Uma aba. Suporte às APIs do WebKit, sem loja integrada, instalação direta de CRX, criação de abas adicionais ou integração com programas do computador. Extensões que dependem de recursos exclusivos do Chrome podem funcionar parcialmente ou falhar.
+Abra https://example.com e use o menu de três linhas > Extensões > Importar ZIP. Selecione Teste.zip sem extrair. A extensão de exemplo deve deixar o fundo azul-escuro e o título verde-água. Para remover, abra o menu da extensão e toque em Remover.
+Use ZIPs confiáveis com manifest.json na raiz. Uma extensão pode ler e modificar dados nos sites autorizados até ser removida. A compatibilidade depende do WebKit. Não há loja integrada nem suporte direto a CRX.
 
 Desenvolvimento
-Abra Vela.xcodeproj no Xcode 26 ou posterior. O fluxo Gerar IPA apenas compila e empacota o app para arm64. O teste de extensões no simulador é um fluxo manual independente.
+Abra Vela.xcodeproj no Xcode 26 ou posterior. O fluxo Gerar IPA apenas compila e empacota o app para arm64. O simulador usa um fluxo manual independente.
