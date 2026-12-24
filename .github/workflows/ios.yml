@@ -5,7 +5,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-26-intel
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,3 +23,6 @@ jobs:
           name: Vela-iPhone
           path: Vela.ipa
           retention-days: 2
+      - name: Testar extensão no simulador
+        run: bash test.sh
+
