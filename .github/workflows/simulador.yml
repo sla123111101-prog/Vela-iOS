@@ -1,0 +1,14 @@
+name: Teste manual de extensões
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Simulador de iPhone
+        run: bash test.sh

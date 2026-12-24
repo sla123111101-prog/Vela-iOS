@@ -16,4 +16,4 @@ Limites
 Uma aba. Suporte às APIs do WebKit, sem loja integrada, instalação direta de CRX, criação de abas adicionais ou integração com programas do computador. Extensões que dependem de recursos exclusivos do Chrome podem funcionar parcialmente ou falhar.
 
 Desenvolvimento
-Abra Vela.xcodeproj no Xcode 26 ou posterior. O workflow manual empacota o IPA para arm64 e executa test.sh em um simulador iOS 26 no Mac Intel. A extensão de teste automatizado usa apenas um servidor local temporário.
+Abra Vela.xcodeproj no Xcode 26 ou posterior. O fluxo Gerar IPA apenas compila e empacota o app para arm64. O teste de extensões no simulador é um fluxo manual independente.
