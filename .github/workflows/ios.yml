@@ -1,0 +1,26 @@
+name: Gerar IPA
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compilar para iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -project Vela.xcodeproj -target Vela -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/Payload" build
+          cd "$RUNNER_TEMP"
+          test -x Payload/Vela.app/Vela
+          plutil -lint Payload/Vela.app/Info.plist
+          zip -qry "$GITHUB_WORKSPACE/Vela.ipa" Payload/Vela.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vela-iPhone
+          path: Vela.ipa
+          retention-days: 2
+

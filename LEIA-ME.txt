@@ -1,0 +1,11 @@
+VELA • Protótipo para iPhone
+Abra Vela.xcodeproj no Mac com Xcode 16.3 ou posterior. Selecione Vela e um simulador de iPhone com iOS 18.4 ou posterior. Pressione Cmd+R. Em aparelho físico, escolha sua equipe em Signing & Capabilities e altere com.example.VelaBrowser para um identificador exclusivo.
+
+Teste
+1. Copie Teste.zip para Arquivos no iPhone (ou no simulador). Mantenha esse ZIP fechado.
+2. Na página inicial https://example.com, toque no quebra-cabeça, importe Teste.zip e confira o domínio antes de permitir. O fundo deve ficar azul-escuro e o título verde-água. Remova pelo mesmo menu para desfazer.
+3. Toque nas setas diagonais. Para voltar, toque uma vez com dois dedos juntos. Teste também na horizontal. O conteúdo pode passar sob a câmera e os cantos arredondados. O iOS controla o indicador inferior, avisos e teclado. Sites podem manter margens próprias.
+4. A barra aceita endereços HTTPS e pesquisas pelo DuckDuckGo. Deslize das bordas para navegar no histórico.
+
+Limites
+Uma aba. A ativação das extensões termina ao fechar o processo. Os dados de navegação podem permanecer. Use somente ZIPs confiáveis com manifest.json na raiz. Confira todos os sites e permissões solicitados. O exemplo usa Manifest V3 e injeta CSS apenas em example.com. Não há loja, suporte direto a CRX, interface de popups de extensões ou integração completa das APIs de abas e janelas. Importar um ZIP não garante que a extensão funcione. Projeto experimental sem validação em Xcode ou dispositivo.
