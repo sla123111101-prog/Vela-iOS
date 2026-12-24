@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
@@ -23,5 +23,3 @@ jobs:
           name: Vela-iPhone
           path: Vela.ipa
           retention-days: 2
-
-
