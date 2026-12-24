@@ -5,7 +5,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-26-intel
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:

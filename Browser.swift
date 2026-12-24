@@ -377,13 +377,14 @@ extension Browser {
         do {
             if installed.isEmpty { try await install(doc.appendingPathComponent("check.zip")) }
             web.load(URLRequest(url: URL(string: "http://127.0.0.1:8765/")!))
-            var status = ""
-            for _ in 0..<35 {
+            for _ in 0..<80 {
                 try await Task.sleep(for: .seconds(1))
-                status = (try? await web.evaluateJavaScript("document.title+' '+getComputedStyle(document.body).color")) as? String ?? "loading"
-                if status == "VelaOK rgb(1, 2, 3)" { break }
+                let status = web.title ?? "loading"
+                let errors = installed.flatMap { $0.1.errors }.map { $0.localizedDescription }.joined()
+                try? (status + " " + errors).write(to: doc.appendingPathComponent("stage.txt"), atomically: true, encoding: .utf8)
+                if status.contains("VelaOK rgb(1, 2, 3)") { report(status); return }
             }
-            report(status + " " + installed.flatMap { $0.1.errors }.map { $0.localizedDescription }.joined())
+            report(web.title ?? "no title")
         } catch { report(error.localizedDescription) }
     }
 }

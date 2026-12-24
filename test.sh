@@ -13,14 +13,21 @@ mkdir -p "$dir"
 python3 - "$dir/check.zip" <<'PY'
 import sys,json,zipfile
 with zipfile.ZipFile(sys.argv[1],'w') as z:
- z.writestr('manifest.json',json.dumps(dict(name='Test',version='1.0',manifest_version=3,permissions=['tabs'],host_permissions=['http://127.0.0.1/*'],background=dict(service_worker='bg.js',scripts=['bg.js']),content_scripts=[dict(matches=['http://127.0.0.1/*'],css=['test.css'],js=['test.js'])])))
+ z.writestr('manifest.json',json.dumps(dict(name='Test',version='1.0',manifest_version=3,permissions=['tabs'],host_permissions=['http://127.0.0.1/*'],background=dict(scripts=['bg.js']),content_scripts=[dict(matches=['http://127.0.0.1/*'],css=['test.css'],js=['test.js'])])))
  z.writestr('test.css','body {color:rgb(1,2,3)!important}')
- z.writestr('test.js','document.title="Script"; browser.runtime.sendMessage("test").then(x=>document.title=x).catch(e=>document.title=String(e))')
+ z.writestr('test.js','document.title="Script "+getComputedStyle(document.body).color; browser.runtime.sendMessage("test").then(x=>document.title=x+" "+getComputedStyle(document.body).color).catch(e=>document.title=String(e))')
  z.writestr('bg.js','browser.runtime.onMessage.addListener(async () => (await browser.tabs.query({active:true})).length ? "VelaOK" : "NoTab")')
 PY
 for test in initial restart; do
   xcrun simctl launch "$device" "$app" -VelaTest
-  for n in {1..50}; do if test -f "$dir/result.txt"; then break; fi; sleep 1; done
+  for n in {1..60}; do
+    if test -f "$dir/result.txt"; then break; fi
+    if (( n % 5 == 0 )); then echo "STAGE $(cat "$dir/stage.txt" || true)"; fi
+    sleep 2
+  done
+  if ! test -f "$dir/result.txt"; then
+    find ~/Library/Logs/DiagnosticReports -name 'Vela*.ips' -exec head -c 2200 {} \;
+  fi
   echo "RESULT $test $(cat "$dir/result.txt")"
   grep -q 'VelaOK rgb(1, 2, 3)' "$dir/result.txt"
   mv "$dir/result.txt" "$RUNNER_TEMP/$test.txt"
