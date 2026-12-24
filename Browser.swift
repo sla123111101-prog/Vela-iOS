@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import WebKit
 import UniformTypeIdentifiers
@@ -47,18 +48,28 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
             effect = UIGlassEffect(style: .regular)
         } else { effect = UIBlurEffect(style: .systemMaterial) }
         let container = UIVisualEffectView(effect: effect)
-        container.layer.cornerRadius = 24
-        container.layer.cornerCurve = .continuous
-        container.clipsToBounds = true
-        container.contentView.addSubview(content)
+        let shell = GlassShell()
+        shell.clipsToBounds = true
+        shell.layer.cornerRadius = 24
+        shell.layer.cornerCurve = .continuous
+        container.isUserInteractionEnabled = false
+        container.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        container.frame = shell.bounds
+        shell.addSubview(container)
+        shell.addSubview(content)
         content.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor),
-            content.topAnchor.constraint(equalTo: container.contentView.topAnchor),
-            content.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor)
+            content.leadingAnchor.constraint(equalTo:shell.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo:shell.trailingAnchor),
+            content.topAnchor.constraint(equalTo:shell.topAnchor),
+            content.bottomAnchor.constraint(equalTo:shell.bottomAnchor)
         ])
-        return container
+        return shell
+    }
+    private let tapAddress = UIButton(type:.custom)
+    @objc private func focusAddress() {
+        tapAddress.isHidden = true
+        address.becomeFirstResponder()
     }
     private var web: WKWebView!
     private var regular = [NSLayoutConstraint]()
@@ -127,7 +138,20 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         search.addArrangedSubview(tools)
         search.addArrangedSubview(address)
         search.addArrangedSubview(button("arrow.clockwise", "Recarregar", #selector(refresh), refreshButton))
+        tapAddress.accessibilityLabel = "Endereço ou busca"
+        tapAddress.addTarget(self,action:#selector(focusAddress),for:.touchUpInside)
+        search.addSubview(tapAddress)
+        tapAddress.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tapAddress.leadingAnchor.constraint(equalTo:address.leadingAnchor),
+            tapAddress.trailingAnchor.constraint(equalTo:address.trailingAnchor),
+            tapAddress.topAnchor.constraint(equalTo:search.topAnchor),
+            tapAddress.bottomAnchor.constraint(equalTo:search.bottomAnchor)
+        ])
         let capsule = glass(search)
+        tabPan.delegate = self
+        tabPan.maximumNumberOfTouches = 1
+        capsule.addGestureRecognizer(tabPan)
         bar.addArrangedSubview(capsule)
         bar.addArrangedSubview(glass(button("square.on.square", "Abas", #selector(overview))))
         progress.isUserInteractionEnabled = false
@@ -144,7 +168,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         view.addSubview(stage)
         stage.addSubview(web)
         web.frame = stage.bounds
-        backdrop.backgroundColor = .systemGroupedBackground
+        backdrop.backgroundColor = libraryBackground
         backdrop.alpha = 0
         backdrop.isUserInteractionEnabled = false
         backdrop.frame = view.bounds
@@ -192,17 +216,20 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         guard !address.isEditing else { return }
         let host = web.url?.host ?? current.item.domain
         let display = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        tapAddress.accessibilityValue = host
         address.text = web.url?.scheme == "http" ? "⚠ " + display : display
     }
     func textFieldDidBeginEditing(_ field: UITextField) {
         field.text = web.url?.absoluteString
         field.textAlignment = .left
+        tapAddress.isHidden = true
         setEditingBar(true)
         library()
         DispatchQueue.main.async { field.selectAll(nil) }
     }
     func textFieldDidEndEditing(_ field: UITextField) {
         field.textAlignment = .center
+        tapAddress.isHidden = false
         setEditingBar(false)
         hideLibrary()
         DispatchQueue.main.async { self.syncBar() }
@@ -240,7 +267,104 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         resume()
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    private lazy var tabPan = UIPanGestureRecognizer(target:self,action:#selector(swipeTabs(_:)))
+    private var neighbor: Page?
+    private var direction: CGFloat = 0
+    private var settling = false
+    private let incomingTitle = UILabel()
+    func gestureRecognizerShouldBegin(_ recognizer:UIGestureRecognizer) -> Bool {
+        guard recognizer === tabPan else { return true }
+        let v = tabPan.velocity(in:view)
+        return prepared && !immersive && !settling && grid == nil && !address.isEditing &&
+               presentedViewController == nil && abs(v.x) > abs(v.y)*1.25
+    }
+    @objc private func swipeTabs(_ pan:UIPanGestureRecognizer) {
+        let width = max(stage.bounds.width,1)
+        let offset = pan.translation(in:view).x
+        let speed = pan.velocity(in:view).x
+        let distance = width + 12
+        let labelWidth = address.bounds.width + 18
+        switch pan.state {
+        case .began:
+            guard let i = pages.firstIndex(of:current) else { return }
+            direction = (offset == 0 ? speed : offset) < 0 ? -1 : 1
+            let next = i + (direction < 0 ? 1 : -1)
+            stage.clipsToBounds = true
+            if pages.indices.contains(next) {
+                let page = pages[next]
+                neighbor = page
+                current.capture()
+                current.snapshot()
+                let target = page.view
+                target.frame = stage.bounds
+                target.scrollView.contentInset.bottom = web.scrollView.contentInset.bottom
+                target.transform = CGAffineTransform(translationX:-direction*distance,y:0)
+                stage.addSubview(target)
+                if target.url == nil && !target.isLoading { target.load(URLRequest(url:page.item.url)) }
+                incomingTitle.font = address.font
+                incomingTitle.textColor = .label
+                incomingTitle.textAlignment = .center
+                incomingTitle.lineBreakMode = .byTruncatingTail
+                let name = target.url?.host ?? page.item.domain
+                incomingTitle.text = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
+                incomingTitle.transform = .identity
+                incomingTitle.frame = address.frame
+                incomingTitle.alpha = 0
+                search.insertSubview(incomingTitle,belowSubview:address)
+                incomingTitle.transform = CGAffineTransform(translationX:-direction*labelWidth,y:0)
+            }
+        case .changed:
+            let amount = min(1,max(0,offset*direction/width))
+            let travel = neighbor == nil ? min(38,abs(offset)*0.2) : amount*distance
+            web.transform = CGAffineTransform(translationX:direction*travel,y:0)
+            neighbor?.view.transform = CGAffineTransform(translationX:direction*(travel-distance),y:0)
+            let phase = neighbor == nil ? travel/width : amount
+            address.transform = CGAffineTransform(translationX:direction*labelWidth*phase,y:0)
+            address.alpha = max(0,1-phase*2.4)
+            incomingTitle.transform = CGAffineTransform(translationX:direction*(phase-1)*labelWidth,y:0)
+            incomingTitle.alpha = max(0,phase*2.4-1.4)
+            search.superview?.transform = CGAffineTransform(translationX:direction*min(10,travel*0.09),y:0)
+        case .ended,.cancelled,.failed:
+            guard direction != 0 else { return }
+            settling = true
+            let move = pan.state == .ended && neighbor != nil && (offset + speed*0.16)*direction > width*0.32
+            let original = web!
+            let candidate = neighbor
+            let sign = direction
+            UIView.animate(withDuration:UIAccessibility.isReduceMotionEnabled ? 0.16 : 0.39,delay:0,usingSpringWithDamping:0.94,initialSpringVelocity:0.35,options:[.beginFromCurrentState,.curveEaseOut],animations:{
+                original.transform = move ? CGAffineTransform(translationX:sign*distance,y:0) : .identity
+                candidate?.view.transform = move ? .identity : CGAffineTransform(translationX:-sign*distance,y:0)
+                self.address.alpha = move ? 0 : 1
+                self.address.transform = move ? CGAffineTransform(translationX:sign*labelWidth,y:0) : .identity
+                self.incomingTitle.alpha = move ? 1 : 0
+                self.incomingTitle.transform = move ? .identity : CGAffineTransform(translationX:-sign*labelWidth,y:0)
+                self.search.superview?.transform = .identity
+            }) { _ in
+                UIView.performWithoutAnimation {
+                    if move, let candidate, self.web === original, self.pages.contains(candidate) {
+                        let prior = self.current
+                        original.removeFromSuperview()
+                        self.web = candidate.view
+                        self.engine.didActivateTab(candidate,previousActiveTab:prior)
+                        self.observe()
+                        self.persist()
+                    } else if candidate?.view !== self.web { candidate?.view.removeFromSuperview() }
+                    original.transform = .identity
+                    candidate?.view.transform = .identity
+                    self.incomingTitle.removeFromSuperview()
+                    self.address.transform = .identity
+                    self.address.alpha = 1
+                    self.neighbor = nil
+                    self.direction = 0
+                    self.settling = false
+                    self.syncBar()
+                    self.view.setNeedsLayout()
+                }
+            }
+        default: break
+        }
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gestureRecognizer !== tabPan && other !== tabPan }
     @objc private func back() { web.goBack() }
     @objc private func refresh() { if web.isLoading { web.stopLoading() } else { web.reload() } }
     @objc private func full() { layout(true) }
@@ -500,16 +624,123 @@ struct Shelf: Codable {
         view.takeSnapshot(with: conf) { [weak self] image,_ in self?.image = image }
     }
 }
+private let libraryBackground = UIColor { traits in
+    traits.userInterfaceStyle == .dark ? UIColor(red:28/255.0,green:28/255.0,blue:30/255.0,alpha:1) : .systemGroupedBackground
+}
+private final class GlassShell: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = bounds.height/2
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+        CATransaction.commit()
+    }
+}
+@MainActor private final class SiteImages {
+    static let shared = SiteImages()
+    let cache = NSCache<NSString,UIImage>()
+    var urls = [String:[URL]]()
+    var tasks = [String:Task<UIImage?,Never>]()
+    let network: URLSession
+    init() {
+        cache.countLimit = 120
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 8
+        network = URLSession(configuration:config)
+    }
+    func asset(_ host:String) -> String? {
+        switch host.lowercased() {
+        case "apple.com","www.apple.com": return "SiteApple"
+        case "google.com","www.google.com","google.com.br","www.google.com.br": return "SiteGoogle"
+        case "icloud.com","www.icloud.com": return "SiteiCloud"
+        case "youtube.com","www.youtube.com","m.youtube.com","youtu.be": return "SiteYouTube"
+        default: return nil
+        }
+    }
+    func discover(_ web:WKWebView) {
+        guard let host = web.url?.host, asset(host) == nil else { return }
+        let code = #"""
+        Array.from(document.querySelectorAll('link[rel~="apple-touch-icon"],link[rel~="icon"],link[rel~="apple-touch-icon-precomposed"]'))
+          .map(n=>({url:n.href,size:parseInt(n.sizes.value)||(/apple-touch/.test(n.rel)?180:0)}))
+          .sort((a,b)=>b.size-a.size).slice(0,6).map(n=>n.url)
+        """#
+        web.evaluateJavaScript(code) { [weak self] result,_ in
+            guard let self,let strings = result as? [String] else { return }
+            let choices = strings.compactMap { URL(string:$0) }.filter { $0.scheme == "https" && $0.host == host && $0.user == nil && $0.password == nil }
+            if !choices.isEmpty && self.urls[host] != choices {
+                self.urls[host] = choices
+                self.cache.removeObject(forKey:host as NSString)
+            }
+        }
+    }
+    func image(_ host:String) async -> UIImage? {
+        if let img = cache.object(forKey:host as NSString) { return img }
+        if let running = tasks[host] { return await running.value }
+        let job = Task<UIImage?,Never> {
+            var options = urls[host] ?? []
+            for path in ["apple-touch-icon.png","apple-touch-icon-precomposed.png","favicon-192x192.png","favicon.ico"] {
+                if let url = URL(string:"https://" + host + "/" + path), !options.contains(url) { options.append(url) }
+            }
+            var best: UIImage?
+            var pixels = 0
+            for url in options {
+                guard let (data,res) = try? await network.data(from:url),
+                      let http = res as? HTTPURLResponse, http.statusCode == 200, data.count <= 3_000_000,
+                      let source = CGImageSourceCreateWithData(data as CFData,nil) else { continue }
+                for i in 0..<min(CGImageSourceGetCount(source),16) {
+                    guard let info = CGImageSourceCopyPropertiesAtIndex(source,i,nil) as? [CFString:Any],
+                          let w = info[kCGImagePropertyPixelWidth] as? Int,let h = info[kCGImagePropertyPixelHeight] as? Int,
+                          min(w,h) >= 96, min(w,h) > pixels, max(w,h) <= 4096,
+                          let cg = CGImageSourceCreateThumbnailAtIndex(source,i,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:256] as CFDictionary) else { continue }
+                    pixels = min(w,h)
+                    best = UIImage(cgImage:cg)
+                }
+                if pixels >= 180 { break }
+            }
+            if let best { cache.setObject(best,forKey:host as NSString) }
+            return best
+        }
+        tasks[host] = job
+        let image = await job.value
+        tasks[host] = nil
+        return image
+    }
+}
 struct SiteIcon: View {
     let link: LinkItem
+    @State private var icon: UIImage?
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(Color(uiColor: .secondarySystemGroupedBackground))
-            Text(String(link.domain.replacingOccurrences(of:"www.",with:"").prefix(1)).uppercased()).font(.headline).foregroundStyle(.blue)
-            AsyncImage(url: URL(string:"https://" + link.domain + "/favicon.ico")) { image in
-                image.resizable().scaledToFit().padding(7).background(Color(uiColor:.secondarySystemGroupedBackground))
-            } placeholder: { Color.clear }
-        }.clipShape(RoundedRectangle(cornerRadius:12)).shadow(color:.black.opacity(0.06),radius:3,y:2)
+        GeometryReader { geo in
+            let side = min(geo.size.width,geo.size.height)
+            let asset = SiteImages.shared.asset(link.domain)
+            ZStack {
+                if let asset {
+                    Color.white
+                    Image(asset).resizable().interpolation(.high).scaledToFit()
+                        .padding(side * (asset == "SiteGoogle" ? 0.13 : asset == "SiteYouTube" ? 0.07 : 0))
+                } else if let icon {
+                    Color.white
+                    Image(uiImage:icon).resizable().interpolation(.high).scaledToFit()
+                        .padding(side * (icon.size.width < 144 ? 0.19 : 0.075))
+                } else {
+                    LinearGradient(colors:[Color.blue,Color.indigo],startPoint:.topLeading,endPoint:.bottomTrailing)
+                    Text(String(link.domain.replacingOccurrences(of:"www.",with:"").prefix(1)).uppercased())
+                        .font(.system(size:side*0.5,weight:.semibold,design:.rounded)).foregroundStyle(.white)
+                }
+            }.frame(width:side,height:side)
+                .clipShape(RoundedRectangle(cornerRadius:side*0.225,style:.continuous))
+                .shadow(color:.black.opacity(0.10),radius:3,y:2)
+                .task(id:link.domain) {
+                    icon = nil
+                    guard asset == nil else { return }
+                    let img = await SiteImages.shared.image(link.domain)
+                    if !Task.isCancelled { withAnimation(.easeInOut(duration:0.2)) { icon = img } }
+                }
+        }
     }
 }
 private struct CardBounds: PreferenceKey {
@@ -550,7 +781,8 @@ struct TabGrid: View {
     }
     var body: some View {
         ZStack {
-            LinearGradient(colors:[Color(red:0.12,green:0.17,blue:0.29),Color(red:0.19,green:0.29,blue:0.28),Color(red:0.05,green:0.18,blue:0.29)],startPoint:.topTrailing,endPoint:.bottomLeading).ignoresSafeArea()
+            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+            LinearGradient(colors:[Color(red:0.17,green:0.22,blue:0.34),Color(red:0.24,green:0.34,blue:0.33),Color(red:0.10,green:0.23,blue:0.34)],startPoint:.topTrailing,endPoint:.bottomLeading).opacity(0.93).ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:16),count:listMode ? 1 : 2),spacing:16) {
@@ -693,7 +925,7 @@ struct LibraryScreen: View {
                 }.padding(.horizontal).padding(.bottom,32)
                 .animation(.smooth(duration:0.24),value:model.query)
             }.scrollDismissesKeyboard(.never)
-        }.background(Color(uiColor:.systemGroupedBackground)).ignoresSafeArea(.keyboard)
+        }.background(Color(uiColor:libraryBackground)).ignoresSafeArea(.keyboard)
     }
     func term(_ text:String,_ icon:String) -> some View {
         Button { submit(text) } label: {
@@ -917,6 +1149,7 @@ extension Browser: UNUserNotificationCenterDelegate {
     }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
         guard let page = pages.first(where:{ $0.view === webView }), let url = webView.url, ["http","https"].contains(url.scheme ?? "") else { return }
+        SiteImages.shared.discover(webView)
         page.capture()
         let item = page.item
         model.data.recent.removeAll { $0.url == url }
@@ -962,7 +1195,7 @@ extension Browser: UNUserNotificationCenterDelegate {
             self.persist()
         },done:{ [weak self] in self?.address.resignFirstResponder() })
         let host = UIHostingController(rootView:screen)
-        host.view.backgroundColor = .systemGroupedBackground
+        host.view.backgroundColor = libraryBackground
         host.safeAreaRegions = []
         panel = host
         addChild(host)
