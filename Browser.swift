@@ -35,7 +35,10 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
     private let search = UIStackView()
     private let progress = UIProgressView(progressViewStyle: .bar)
     private var observations = [NSKeyValueObservation]()
-    private let identity = UIImageView()
+    private var grid: UIViewController?
+    private var targetRect: CGRect?
+    private let backdrop = UIView()
+    private var barSides = [NSLayoutConstraint]()
     private let refreshButton = UIButton(type: .system)
     private var folder: URL { URL.applicationSupportDirectory.appendingPathComponent("Extensions", isDirectory: true) }
     private func glass(_ content: UIView) -> UIView {
@@ -44,7 +47,8 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
             effect = UIGlassEffect(style: .regular)
         } else { effect = UIBlurEffect(style: .systemMaterial) }
         let container = UIVisualEffectView(effect: effect)
-        container.layer.cornerRadius = 25
+        container.layer.cornerRadius = 24
+        container.layer.cornerCurve = .continuous
         container.clipsToBounds = true
         container.contentView.addSubview(content)
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -80,31 +84,51 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         address.returnKeyType = .go
         address.placeholder = "Buscar ou digitar site"
         address.accessibilityLabel = "Endereço ou busca"
-        address.font = .systemFont(ofSize: 16, weight: .medium)
+        address.font = .systemFont(ofSize: 17, weight: .semibold)
         address.textAlignment = .center
         address.clearButtonMode = .whileEditing
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         address.setContentHuggingPriority(.defaultLow, for: .horizontal)
         func button(_ icon: String, _ label: String, _ action: Selector, _ b: UIButton = UIButton(type: .system)) -> UIButton {
             b.setImage(UIImage(systemName: icon), for: .normal)
+            b.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:icon == "square.on.square" ? 22 : 19,weight:.semibold),forImageIn:.normal)
             b.tintColor = .label
             b.accessibilityLabel = label
-            let width = b.widthAnchor.constraint(equalToConstant: 44); width.priority = .init(999); width.isActive = true
+            let width = b.widthAnchor.constraint(equalToConstant: 48); width.priority = .init(999); width.isActive = true
             b.addTarget(self, action: action, for: .touchUpInside)
             return b
         }
         bar.spacing = 8
         bar.addArrangedSubview(glass(button("chevron.left", "Voltar", #selector(back))))
-        search.addArrangedSubview(button("line.3.horizontal", "Menu da página", #selector(menu)))
-        identity.contentMode = .scaleAspectFit
-        identity.tintColor = .secondaryLabel
-        let iconWidth = identity.widthAnchor.constraint(equalToConstant: 14); iconWidth.priority = .init(999); iconWidth.isActive = true
-        search.addArrangedSubview(identity)
+        let tools = UIButton(type:.system)
+        let renderer = UIGraphicsImageRenderer(size:CGSize(width:20,height:18))
+        let glyph = renderer.image { ctx in
+            let g = ctx.cgContext
+            g.setStrokeColor(UIColor.black.cgColor)
+            g.setLineWidth(2.35)
+            g.setLineCap(.round)
+            for (i,end) in [17.5,17.5,12.0].enumerated() {
+                let y = 3.5 + Double(i)*5.5
+                g.move(to:CGPoint(x:2,y:y))
+                g.addLine(to:CGPoint(x:end,y:y))
+            }
+            g.strokePath()
+        }
+        tools.setImage(glyph.withRenderingMode(.alwaysTemplate),for:.normal)
+        tools.tintColor = .label
+        tools.accessibilityLabel = "Menu da página"
+        let toolWidth = tools.widthAnchor.constraint(equalToConstant:48)
+        toolWidth.priority = .init(999)
+        toolWidth.isActive = true
+        tools.showsMenuAsPrimaryAction = true
+        tools.menu = UIMenu(children:[UIDeferredMenuElement.uncached { [weak self] finish in
+            finish(self?.pageMenu().children ?? [])
+        }])
+        search.addArrangedSubview(tools)
         search.addArrangedSubview(address)
         search.addArrangedSubview(button("arrow.clockwise", "Recarregar", #selector(refresh), refreshButton))
         let capsule = glass(search)
         bar.addArrangedSubview(capsule)
-        bar.addArrangedSubview(glass(button("arrow.up.left.and.arrow.down.right", "Tela cheia", #selector(full))))
         bar.addArrangedSubview(glass(button("square.on.square", "Abas", #selector(overview))))
         progress.isUserInteractionEnabled = false
         progress.trackTintColor = .clear
@@ -120,15 +144,20 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         view.addSubview(stage)
         stage.addSubview(web)
         web.frame = stage.bounds
+        backdrop.backgroundColor = .systemGroupedBackground
+        backdrop.alpha = 0
+        backdrop.isUserInteractionEnabled = false
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        view.addSubview(backdrop)
         view.addSubview(bar)
         stage.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
         let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+        barSides = [bar.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:28),bar.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-28)]
+        NSLayoutConstraint.activate(barSides + [
             bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
-            bar.heightAnchor.constraint(equalToConstant: 50)
+            bar.heightAnchor.constraint(equalToConstant: 48)
         ])
         regular = [stage.topAnchor.constraint(equalTo: safe.topAnchor),
                    stage.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -149,7 +178,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let inset = immersive ? 0 : max(0, view.bounds.maxY - bar.frame.minY + 8)
+        let inset = immersive ? 0 : view.safeAreaInsets.bottom + 64
         if web.scrollView.contentInset.bottom != inset {
             web.scrollView.contentInset.bottom = inset
             web.scrollView.verticalScrollIndicatorInsets.bottom = inset
@@ -161,8 +190,9 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         refreshButton.setImage(UIImage(systemName: web.isLoading ? "xmark" : "arrow.clockwise"), for: .normal)
         refreshButton.accessibilityLabel = web.isLoading ? "Parar" : "Recarregar"
         guard !address.isEditing else { return }
-        address.text = web.url?.host ?? web.url?.absoluteString
-        identity.image = UIImage(systemName: web.url?.scheme == "https" ? "lock.fill" : "exclamationmark.triangle")
+        let host = web.url?.host ?? current.item.domain
+        let display = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        address.text = web.url?.scheme == "http" ? "⚠ " + display : display
     }
     func textFieldDidBeginEditing(_ field: UITextField) {
         field.text = web.url?.absoluteString
@@ -178,12 +208,17 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         DispatchQueue.main.async { self.syncBar() }
     }
     private func setEditingBar(_ editing: Bool) {
-        for item in [bar.arrangedSubviews[0], bar.arrangedSubviews[2], bar.arrangedSubviews[3], identity, refreshButton, search.arrangedSubviews[0]] {
+        for item in [bar.arrangedSubviews[0], bar.arrangedSubviews[2], refreshButton, search.arrangedSubviews[0]] {
             item.isHidden = editing
         }
         search.isLayoutMarginsRelativeArrangement = editing
         search.directionalLayoutMargins = .init(top: 0, leading: 16, bottom: 0, trailing: 8)
-        UIView.animate(withDuration: 0.25) { self.view.layoutIfNeeded() }
+        barSides[0].constant = editing ? 12 : 28
+        barSides[1].constant = editing ? -12 : -28
+        UIView.animate(withDuration:0.32,delay:0,options:[.beginFromCurrentState,.curveEaseInOut]) {
+            self.backdrop.alpha = editing ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
     }
     private func start() async {
         let fm = FileManager.default
@@ -429,7 +464,7 @@ struct LinkItem: Codable, Identifiable, Hashable {
 let home = URL(string: "https://www.google.com/")!
 let picks = ["google.com","youtube.com","wikipedia.org","github.com","apple.com","reddit.com","instagram.com","netflix.com","maps.google.com","translate.google.com","spotify.com","gmail.com","mercadolivre.com.br","gov.br"].map { LinkItem(URL(string: "https://" + $0 + "/")!, $0.components(separatedBy: ".")[0].capitalized) }
 struct Shelf: Codable {
-    var saved = [LinkItem]()
+    var saved = Array(picks.prefix(4))
     var recent = [LinkItem]()
     var reading = [LinkItem]()
     var closed = [LinkItem]()
@@ -477,61 +512,121 @@ struct SiteIcon: View {
         }.clipShape(RoundedRectangle(cornerRadius:12)).shadow(color:.black.opacity(0.06),radius:3,y:2)
     }
 }
+private struct CardBounds: PreferenceKey {
+    static var defaultValue: [UUID:CGRect] { [:] }
+    static func reduce(value: inout [UUID:CGRect], nextValue: () -> [UUID:CGRect]) {
+        value.merge(nextValue(),uniquingKeysWith:{ _,new in new })
+    }
+}
 struct TabGrid: View {
     @State var pages: [Page]
-    let chosen: UUID
-    let select: (Page?) -> Void
+    @State var chosen: UUID
+    let select: (Page?, CGRect?) -> Void
     let close: (Page) -> Void
-    let done: () -> Void
-    @State var previews: [UUID:UIImage] = [:]
+    let ready: (CGRect) -> Void
+    @State private var frames = [UUID:CGRect]()
+    @State private var searching = false
+    @State private var query = ""
+    @State private var listMode = false
+    @State private var reverse = false
+    @FocusState private var focus: Bool
+    var filtered: [Page] {
+        let result = pages.filter { query.isEmpty || ($0.item.title+" "+$0.item.domain).localizedCaseInsensitiveContains(query) }
+        return reverse ? Array(result.reversed()) : result
+    }
+    var selectedPage: Page? { pages.first { $0.id == chosen } ?? pages.first }
+    private func pick(_ page:Page) { select(page,frames[page.id]) }
+    private func remove(_ page:Page) {
+        guard let index = pages.firstIndex(of:page) else { return }
+        withAnimation(.smooth(duration:0.32)) {
+            pages.remove(at:index)
+            if chosen == page.id && !pages.isEmpty { chosen = pages[min(index,pages.count-1)].id }
+        }
+        close(page)
+    }
+    private func chip(_ symbol:String,_ size:CGFloat = 42) -> some View {
+        Image(systemName:symbol).font(.system(size:size*0.41,weight:.bold))
+            .frame(width:size,height:size).background(.ultraThinMaterial,in:Circle())
+    }
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { reader in
+        ZStack {
+            LinearGradient(colors:[Color(red:0.12,green:0.17,blue:0.29),Color(red:0.19,green:0.29,blue:0.28),Color(red:0.05,green:0.18,blue:0.29)],startPoint:.topTrailing,endPoint:.bottomLeading).ignoresSafeArea()
+            ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible()),GridItem(.flexible())], spacing: 20) {
-                        ForEach(pages) { page in
-                            VStack(spacing:8) {
-                                ZStack(alignment:.topTrailing) {
-                                    Color(uiColor:.systemBackground)
-                                        .overlay {
-                                            if let img = previews[page.id] ?? page.image {
-                                                GeometryReader { g in Image(uiImage:img).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height,alignment:.top).clipped() }
-                                            } else { SiteIcon(link:page.item).frame(width:56,height:56) }
-                                        }
-                                        .frame(height:216).clipShape(RoundedRectangle(cornerRadius:20))
-                                        .overlay(RoundedRectangle(cornerRadius:20).stroke(chosen == page.id ? Color.accentColor : .clear,lineWidth:3))
-                                        .onTapGesture { select(page) }
-                                    Button {
-                                        withAnimation(.smooth) { pages.removeAll { $0 === page } }
-                                        close(page)
-                                    } label: { Image(systemName:"xmark").font(.subheadline.bold()).frame(width:32,height:32).background(.regularMaterial,in:Circle()) }.padding(7).accessibilityLabel("Fechar aba")
-                                }
-                                HStack(spacing:5) {
-                                    SiteIcon(link:page.item).frame(width:23,height:23)
-                                    Text(page.item.title).font(.caption.weight(.medium)).lineLimit(1)
-                                }.onTapGesture { select(page) }
-                            }.id(page.id)
-                            .task {
-                                if page.view.bounds.width > 0 && (page.image == nil || chosen == page.id) {
-                                    let config = WKSnapshotConfiguration()
-                                    config.snapshotWidth = 360
-                                    if let img = try? await page.view.takeSnapshot(configuration:config) {
-                                        withAnimation(.easeInOut) { previews[page.id] = img }
-                                    }
-                                }
-                            }
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:16),count:listMode ? 1 : 2),spacing:16) {
+                        ForEach(filtered) { page in
+                            card(page).id(page.id)
                         }
-                    }.padding()
-                }.onAppear { reader.scrollTo(chosen,anchor:.center) }
-            }.background(Color(uiColor:.systemGroupedBackground))
-            .navigationTitle("\(pages.count) " + (pages.count == 1 ? "aba" : "abas"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.bottomBar) { Button { select(nil) } label: { Image(systemName:"plus") }.accessibilityLabel("Nova aba") }
-                ToolbarItem(placement:.bottomBar) { Spacer() }
-                ToolbarItem(placement:.bottomBar) { Button("OK",action:done).bold() }
+                    }.padding(.horizontal,16).padding(.top,69).padding(.bottom,86)
+                    if filtered.isEmpty { Text("Nenhuma aba encontrada").foregroundStyle(.secondary) }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear { proxy.scrollTo(chosen,anchor:.center) }
+                .onPreferenceChange(CardBounds.self) { bounds in
+                    frames = bounds
+                    if let f = bounds[chosen], f.height > 1 { ready(f) }
+                }
+                .overlay(alignment:.top) { header.padding(.horizontal,16).padding(.top,4) }
+                .overlay(alignment:.bottom) {
+                    HStack(spacing:9) {
+                        Button { select(nil,nil) } label: { chip("plus",48) }.accessibilityLabel("Nova aba")
+                        Button { withAnimation(.smooth) { proxy.scrollTo(chosen,anchor:.center) } } label: {
+                            Text("\(pages.count) " + (pages.count == 1 ? "Aba" : "Abas"))
+                                .font(.subheadline.bold()).padding(.horizontal,20).frame(height:40)
+                                .background(.white.opacity(0.14),in:Capsule()).frame(maxWidth:.infinity).frame(height:48)
+                                .background(.ultraThinMaterial,in:Capsule())
+                        }
+                        Button { if let p = selectedPage { pick(p) } } label: {
+                            Image(systemName:"checkmark").font(.system(size:21,weight:.bold)).frame(width:48,height:48).background(.blue,in:Circle())
+                        }.accessibilityLabel("Concluir")
+                    }.padding(.horizontal,32).padding(.bottom,4)
+                }
+            }
+        }.foregroundStyle(.white).environment(\.colorScheme,.dark)
+    }
+    private var header: some View {
+        HStack(spacing:10) {
+            if searching {
+                TextField("Buscar abas",text:$query).focused($focus).padding(.horizontal,16).frame(height:44).background(.regularMaterial,in:Capsule())
+                Button { withAnimation(.smooth) { searching = false; query = "" } } label: { chip("xmark") }
+            } else {
+                Button { withAnimation(.smooth) { searching = true }; focus = true } label: { chip("magnifyingglass") }.accessibilityLabel("Buscar abas")
+                Button { withAnimation(.smooth) { listMode.toggle() } } label: { chip(listMode ? "square.grid.2x2" : "line.3.horizontal.decrease") }.accessibilityLabel("Alternar disposição")
+                Spacer()
+                Menu {
+                    Button("Nova aba",systemImage:"plus") { select(nil,nil) }
+                    Button("Inverter ordem",systemImage:"arrow.up.arrow.down") { withAnimation(.smooth) { reverse.toggle() } }
+                    if let p = selectedPage { Button("Fechar aba atual",systemImage:"xmark",role:.destructive) { remove(p) } }
+                } label: { chip("ellipsis") }
             }
         }
+    }
+    private func card(_ page:Page) -> some View {
+        VStack(spacing:6) {
+            ZStack(alignment:.topTrailing) {
+                Color(uiColor:.systemBackground)
+                    .overlay {
+                        if let image = page.image {
+                            GeometryReader { geo in
+                                Image(uiImage:image).resizable().scaledToFill()
+                                    .frame(width:geo.size.width,height:geo.size.height,alignment:.top).clipped()
+                            }
+                        } else { SiteIcon(link:page.item).frame(width:58,height:58) }
+                    }.aspectRatio(listMode ? 1.7 : 0.71,contentMode:.fit)
+                    .clipShape(RoundedRectangle(cornerRadius:16,style:.continuous))
+                    .background(GeometryReader { g in Color.clear.preference(key:CardBounds.self,value:[page.id:g.frame(in:.global)]) })
+                    .shadow(color:.black.opacity(0.2),radius:5,y:3)
+                    .onTapGesture { pick(page) }
+                Button { remove(page) } label: {
+                    Image(systemName:"xmark").font(.system(size:12,weight:.bold)).frame(width:24,height:24)
+                        .background(.black.opacity(0.69),in:Circle()).padding(5).contentShape(Rectangle())
+                }.accessibilityLabel("Fechar aba")
+            }
+            HStack(spacing:4) {
+                SiteIcon(link:page.item).frame(width:17,height:17)
+                Text(page.item.title).font(.system(size:12,weight:.semibold)).lineLimit(1)
+            }.onTapGesture { pick(page) }
+        }.transition(.scale(scale:0.84).combined(with:.opacity))
     }
 }
 @MainActor final class LibraryModel: ObservableObject {
@@ -565,6 +660,10 @@ struct LibraryScreen: View {
     let remove: (Int, LinkItem) -> Void
     let done: () -> Void
     var data: Shelf { model.data }
+    var recentSites: [LinkItem] {
+        var seen = Set<String>()
+        return Array(data.recent.filter { seen.insert($0.domain.replacingOccurrences(of:"www.",with:"")).inserted }.prefix(8))
+    }
     var matches: [LinkItem] {
         var seen = Set<String>()
         let all = data.saved + data.recent + data.reading + data.closed + picks
@@ -573,16 +672,16 @@ struct LibraryScreen: View {
     var body: some View {
         VStack(spacing:0) {
             HStack {
-                Text(model.query.isEmpty ? "Página Inicial" : "Resultados").font(.title2.bold())
+                Text(model.query.isEmpty ? "Página Inicial" : "Resultados").font(.system(size:22,weight:.bold))
                 Spacer()
-                Button("Cancelar",action:done)
+                Button(action:done) { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).foregroundStyle(.primary).frame(width:34,height:34).background(.thinMaterial,in:Circle()) }.accessibilityLabel("Cancelar")
             }.padding()
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:16) {
                     if model.query.isEmpty {
-                        section(0,"Preferidos",data.saved,"Use o menu da página para adicionar um favorito.")
-                        section(1,"Visualizados recentemente",Array(data.recent.prefix(12)),"As páginas visitadas aparecerão aqui.")
-                        section(2,"Sugestões",Array(picks.prefix(8)),"")
+                        section(0,"Preferidos",data.saved,"Toque em ☰ e escolha Adicionar a Favoritos.")
+                        section(1,"Visualizados recentemente",recentSites,"As páginas visitadas aparecerão aqui.")
+                        section(2,"Sugestões",Array(picks.dropFirst(4).prefix(8)),"")
                         section(3,"Lista de leitura",data.reading,"Salve páginas no menu para ler depois.")
                         section(4,"Abas fechadas recentemente",data.closed,"Suas abas fechadas aparecerão aqui.")
                     } else {
@@ -604,14 +703,14 @@ struct LibraryScreen: View {
     @ViewBuilder func section(_ index:Int,_ name:String,_ links:[LinkItem],_ empty:String) -> some View {
         Text(name).font(.title3.bold()).padding(.top,6)
         if links.isEmpty { Text(empty).font(.subheadline).foregroundStyle(.secondary) }
-        else if index == 0 || index == 2 {
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:70),spacing:10)],spacing:16) {
+        else if index <= 2 {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:4),spacing:16) {
                 ForEach(links) { item in
                     Button { go(item,index) } label: {
-                        VStack { SiteIcon(link:item).frame(width:58,height:58); Text(item.title).font(.caption).lineLimit(1)
+                        VStack(spacing:7) { SiteIcon(link:item).frame(width:60,height:60); Text(index == 1 ? item.domain.replacingOccurrences(of:"www.",with:"") : item.title).font(.caption).lineLimit(1)
                             if !item.group.isEmpty { Text(item.group).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                         }
-                    }.buttonStyle(.plain).contextMenu { if index == 0 { delete(index,item) } }
+                    }.buttonStyle(.plain).contextMenu { if index == 0 || index == 1 { delete(index,item) } }
                 }
             }
         } else { ForEach(links) { row($0,index) } }
@@ -629,53 +728,6 @@ struct LibraryScreen: View {
         }.buttonStyle(.plain).contextMenu { if index >= 0 { delete(index,item) } }
     }
 }
-struct ToolsPanel: View {
-    @State var zoom: Double
-    @State var online: Bool
-    let site: String
-    let act: (String) -> Void
-    let scale: (Double) -> Void
-    let consent: (Bool) -> Void
-    func tool(_ title:String,_ icon:String,_ key:String) -> some View {
-        Button { act(key) } label: { Label(title,systemImage:icon).foregroundStyle(.primary) }.tint(.primary)
-    }
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        Button { zoom = max(0.5,zoom-0.1); scale(zoom) } label: { Text("A").font(.body).frame(width:44,height:36) }
-                        Spacer()
-                        Button { zoom = 1; scale(1) } label: { Text("Zoom da página · \(Int((zoom*100).rounded()))%").font(.subheadline.weight(.medium)) }
-                        Spacer()
-                        Button { zoom = min(3,zoom+0.1); scale(zoom) } label: { Text("A").font(.title).frame(width:44,height:36) }
-                    }.buttonStyle(.borderless).tint(.primary)
-                    tool("Buscar na página","doc.text.magnifyingglass","find")
-                    tool("Traduzir site","translate","translate")
-                    tool("Compartilhar","square.and.arrow.up","share")
-                    tool("Tela cheia","arrow.up.left.and.arrow.down.right","full")
-                }
-                Section {
-                    tool("Adicionar aos Favoritos","star","save")
-                    tool("Adicionar favorito a…","folder.badge.plus","folder")
-                    tool("Adicionar à Lista de Leitura","eyeglasses","read")
-                    tool("Me avisar","bell","remind")
-                }
-                Section {
-                    tool("Reproduzir todas as animações","play.circle","play")
-                    tool("Ocultar itens que distraem","eye.slash","hide")
-                    tool("Mostrar itens ocultos","eye","show")
-                    tool("Extensões","puzzlepiece.extension","extensions")
-                }
-                Section {
-                    Toggle("Sugestões do Google",isOn:$online).onChange(of:online) { _,v in consent(v) }
-                } footer: { Text("Ao ativar, o texto da busca é enviado ao Google conforme você digita. Sugestões locais estão sempre disponíveis.") }
-            }.navigationTitle(site).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("OK") { act("done") } } }
-        }
-    }
-}
-
 extension Browser: UNUserNotificationCenterDelegate {
     private var current: Page { pages.first { $0.view === web }! }
     private func make(_ item:LinkItem, config:WKWebViewConfiguration? = nil) -> Page {
@@ -734,7 +786,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         model.data.closed = Array(model.data.closed.prefix(30))
         if pages.count == 1 {
             newPage(LinkItem(home))
-            dismiss(animated:true)
+            if grid != nil { exitGrid(current,nil) }
         } else if web === page.view { switchTo(pages[i == 0 ? 1 : i-1]) }
         page.view.stopLoading()
         page.view.navigationDelegate = nil
@@ -747,17 +799,94 @@ extension Browser: UNUserNotificationCenterDelegate {
         if let page = pages.first(where: { $0.view === webView }) { closePage(page) }
     }
     @objc private func overview() {
+        guard grid == nil else { return }
         view.endEditing(true)
         current.capture()
-        let screen = TabGrid(pages:pages,chosen:current.id,select:{ [weak self] page in
-            guard let self else { return }
-            if let page { self.switchTo(page) } else { self.newPage(LinkItem(home)) }
-            self.dismiss(animated:true)
-        },close:{ [weak self] page in self?.closePage(page) },done:{ [weak self] in self?.dismiss(animated:true) })
+        let page = current
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 520
+        let still = stage.snapshotView(afterScreenUpdates:false)
+        let screen = TabGrid(pages:pages,chosen:page.id,select:{ [weak self] p,rect in
+            self?.exitGrid(p,rect)
+        },close:{ [weak self] p in self?.closePage(p) },ready:{ [weak self] rect in
+            self?.targetRect = rect
+        })
         let host = UIHostingController(rootView:screen)
-        host.modalPresentationStyle = .fullScreen
-        host.modalTransitionStyle = .crossDissolve
-        present(host,animated:true)
+        host.view.backgroundColor = .clear
+        grid = host
+        targetRect = nil
+        web.takeSnapshot(with:config) { [weak self,weak host] image,_ in
+            guard let self, let host, self.grid === host else { return }
+            if let image { page.image = image; if host.parent == nil { host.rootView = screen } }
+            self.enterGrid(host,still)
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.16) { [weak self,weak host] in
+            guard let self,let host,self.grid === host,host.parent == nil else { return }
+            self.enterGrid(host,still)
+        }
+    }
+    private func enterGrid(_ host:UIViewController,_ still:UIView?) {
+        guard host.parent == nil else { return }
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        host.view.alpha = 0
+        host.view.isUserInteractionEnabled = false
+        view.addSubview(host.view)
+        host.didMove(toParent:self)
+        host.view.layoutIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.04) {
+            guard self.grid === host else { return }
+            let w = (self.view.bounds.width-48)*0.5
+            let fallback = CGRect(x:16,y:self.view.safeAreaInsets.top+69,width:w,height:w/0.71)
+            let rect = self.targetRect ?? fallback
+            if let still, !UIAccessibility.isReduceMotionEnabled {
+                still.frame = self.stage.frame
+                still.clipsToBounds = true
+                still.isUserInteractionEnabled = false
+                self.view.addSubview(still)
+                self.morph(still,from:self.stage.frame,to:rect,opening:true)
+            }
+            host.view.layer.add(self.softFocus(true),forKey:"focus")
+            UIView.animate(withDuration:0.3,animations:{ host.view.alpha = 1; self.bar.alpha = 0 }) { _ in host.view.isUserInteractionEnabled = true }
+        }
+    }
+    private func softFocus(_ opening:Bool) -> CAAnimation {
+        let a = CABasicAnimation(keyPath:"transform.scale")
+        a.fromValue = opening ? 1.065 : 1
+        a.toValue = opening ? 1 : 1.065
+        a.duration = 0.32
+        a.timingFunction = CAMediaTimingFunction(name:.easeOut)
+        return a
+    }
+    private func morph(_ image:UIView,from:CGRect,to:CGRect,opening:Bool) {
+        image.frame = from
+        image.layer.cornerCurve = .continuous
+        image.layer.cornerRadius = opening ? 0 : 16
+        UIView.animate(withDuration:0.42,delay:0,usingSpringWithDamping:0.88,initialSpringVelocity:0.45,options:[.curveEaseInOut,.allowUserInteraction],animations:{
+            image.frame = to
+            image.layer.cornerRadius = opening ? 16 : 0
+        })
+        UIView.animate(withDuration:0.13,delay:0.27,options:.curveEaseOut,animations:{ image.alpha = 0 }) { _ in image.removeFromSuperview() }
+    }
+    private func exitGrid(_ page:Page?,_ rect:CGRect?) {
+        guard let host = grid else { return }
+        host.view.isUserInteractionEnabled = false
+        if let page { switchTo(page) } else { newPage(LinkItem(home)) }
+        if let rect,rect.intersects(view.bounds),!UIAccessibility.isReduceMotionEnabled,let img = page?.image {
+            let still = UIImageView(image:img)
+            still.contentMode = .scaleAspectFill
+            still.clipsToBounds = true
+            view.addSubview(still)
+            morph(still,from:rect,to:stage.frame,opening:false)
+        }
+        host.willMove(toParent:nil)
+        host.view.layer.add(softFocus(false),forKey:"focus")
+        UIView.animate(withDuration:0.32,animations:{ host.view.alpha = 0; self.bar.alpha = 1 }) { _ in
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            self.grid = nil
+        }
     }
     @objc private func persist() {
         guard prepared, !pages.isEmpty else { return }
@@ -777,6 +906,10 @@ extension Browser: UNUserNotificationCenterDelegate {
             for item in state.open.dropFirst() { engine.didOpenTab(make(item)) }
             let idx = min(max(0,state.selected),pages.count-1)
             if idx != 0 { switchTo(pages[idx],load:false) }
+        }
+        if !UserDefaults.standard.bool(forKey:"seed04") {
+            if model.data.saved.isEmpty { model.data.saved = Array(picks.prefix(4)) }
+            UserDefaults.standard.set(true,forKey:"seed04")
         }
         prepared = true
         web.load(URLRequest(url:current.item.url))
@@ -821,7 +954,7 @@ extension Browser: UNUserNotificationCenterDelegate {
             withAnimation(.smooth) {
                 switch index {
                 case 0: self.model.data.saved.removeAll { $0.url == item.url }
-                case 1: self.model.data.recent.removeAll { $0.url == item.url }
+                case 1: self.model.data.recent.removeAll { $0.domain == item.domain }
                 case 3: self.model.data.reading.removeAll { $0.url == item.url }
                 default: self.model.data.closed.removeAll { $0.url == item.url }
                 }
@@ -829,6 +962,8 @@ extension Browser: UNUserNotificationCenterDelegate {
             self.persist()
         },done:{ [weak self] in self?.address.resignFirstResponder() })
         let host = UIHostingController(rootView:screen)
+        host.view.backgroundColor = .systemGroupedBackground
+        host.safeAreaRegions = []
         panel = host
         addChild(host)
         view.insertSubview(host.view,belowSubview:bar)
@@ -849,20 +984,44 @@ extension Browser: UNUserNotificationCenterDelegate {
             host.removeFromParent()
         }
     }
-    @objc private func menu() {
-        let site = web.url?.host ?? "Página"
-        let screen = ToolsPanel(zoom:web.pageZoom,online:model.data.online,site:site,act:{ [weak self] key in
-            self?.dismiss(animated:true) { self?.performTool(key) }
-        },scale:{ [weak self] value in
+    private func pageMenu() -> UIMenu {
+        func action(_ title:String,_ symbol:String,_ key:String) -> UIAction {
+            UIAction(title:title,image:UIImage(systemName:symbol) ?? UIImage(systemName:"globe")) { [weak self] _ in
+                self?.performTool(key)
+            }
+        }
+        func group(_ items:[UIMenuElement]) -> UIMenu { UIMenu(options:.displayInline,children:items) }
+        let zoom = UIMenu(title:"Zoom da Página",image:UIImage(systemName:"plus.magnifyingglass"),children:[50,75,85,90,100,110,125,150,175,200,250,300].map { percent in
+            UIAction(title:"\(percent)%",state:Int((web.pageZoom * 100).rounded()) == percent ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                let value = Double(percent)/100
+                UIView.transition(with:self.stage,duration:0.24,options:.transitionCrossDissolve) { self.web.pageZoom = value }
+                self.model.data.zoom[self.web.url?.host ?? ""] = value
+                self.persist()
+            }
+        })
+        let online = UIAction(title:"Sugestões do Google",image:UIImage(systemName:"magnifyingglass"),state:model.data.online ? .on : .off) { [weak self] _ in
             guard let self else { return }
-            UIView.transition(with:self.stage,duration:0.23,options:.transitionCrossDissolve) { self.web.pageZoom = value }
-            self.model.data.zoom[site] = value
-            self.persist()
-        },consent:{ [weak self] value in self?.model.data.online = value; self?.persist() })
-        let host = UIHostingController(rootView:screen)
-        host.sheetPresentationController?.detents = [.medium(),.large()]
-        host.sheetPresentationController?.prefersGrabberVisible = true
-        present(host,animated:true)
+            if self.model.data.online { self.model.data.online = false; self.persist(); return }
+            let a = UIAlertController(title:"Sugestões do Google",message:"O texto da busca será enviado ao Google enquanto você digita.",preferredStyle:.alert)
+            a.addAction(UIAlertAction(title:"Cancelar",style:.cancel))
+            a.addAction(UIAlertAction(title:"Ativar",style:.default) { _ in self.model.data.online = true; self.persist() })
+            self.present(a,animated:true)
+        }
+        return UIMenu(children:[
+            group([action("Traduzir Site…","translate","translate")]),
+            group([action("Compartilhar","square.and.arrow.up","share"),
+                   action("Adicionar a Favoritos","bookmark","save"),
+                   action("Adicionar Favorito a…","book.badge.plus","folder")]),
+            group([action("Buscar na Página","doc.text.magnifyingglass","find"),zoom,
+                   action("Me Avisar","bell","remind"),
+                   action("Reproduzir Todas as Animações","play.circle","play"),
+                   action("Ocultar Itens que Distraem","eye.slash","hide")]),
+            group([action("Tela Cheia","arrow.up.left.and.arrow.down.right","full"),
+                   action("Lista de Leitura","eyeglasses","read"),
+                   action("Mostrar Itens Ocultos","eye","show"),
+                   action("Extensões","puzzlepiece.extension","extensions"),online])
+        ])
     }
     private func toast(_ text:String) {
         let label = UILabel()
