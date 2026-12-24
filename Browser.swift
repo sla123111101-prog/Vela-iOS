@@ -32,6 +32,8 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
     private var notificationItem: LinkItem?
     private let engine = WKWebExtensionController()
     private let address = UITextField()
+    private let storeButton = UIButton(type:.system)
+    private var downloading = false
     private let bar = UIStackView()
     private let search = UIStackView()
     private let progress = UIProgressView(progressViewStyle: .bar)
@@ -175,6 +177,21 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         backdrop.autoresizingMask = [.flexibleWidth,.flexibleHeight]
         view.addSubview(backdrop)
         view.addSubview(bar)
+        var config = UIButton.Configuration.filled()
+        config.title = "Instalar no Vela"
+        config.image = UIImage(systemName:"arrow.down.circle")
+        config.imagePadding = 7
+        config.cornerStyle = .capsule
+        storeButton.configuration = config
+        storeButton.alpha = 0
+        storeButton.translatesAutoresizingMaskIntoConstraints = false
+        storeButton.addTarget(self,action:#selector(installFromStore),for:.touchUpInside)
+        view.addSubview(storeButton)
+        NSLayoutConstraint.activate([
+            storeButton.centerXAnchor.constraint(equalTo:view.centerXAnchor),
+            storeButton.bottomAnchor.constraint(equalTo:bar.topAnchor,constant:-10),
+            storeButton.heightAnchor.constraint(greaterThanOrEqualToConstant:44)
+        ])
         stage.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
         let safe = view.safeAreaLayoutGuide
@@ -209,6 +226,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         }
     }
     private func syncBar() {
+        syncStore()
         progress.isHidden = !web.isLoading
         progress.progress = Float(web.estimatedProgress)
         refreshButton.setImage(UIImage(systemName: web.isLoading ? "xmark" : "arrow.clockwise"), for: .normal)
@@ -224,6 +242,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         field.textAlignment = .left
         tapAddress.isHidden = true
         setEditingBar(true)
+        syncStore()
         library()
         DispatchQueue.main.async { field.selectAll(nil) }
     }
@@ -379,6 +398,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         view.endEditing(true)
         view.layoutIfNeeded()
         immersive = full
+        syncStore()
         bar.isUserInteractionEnabled = !full
         let duration = UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42
         if let snapshot = stage.snapshotView(afterScreenUpdates:false) {
@@ -448,7 +468,11 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         installed.append((ext.displayName ?? "Extensão", context, file))
     }
     @objc private func extensionsMenu() {
-        let a = UIAlertController(title: "Extensões", message: "Importe um ZIP com manifest.json na raiz. As extensões ficam salvas neste iPhone.", preferredStyle: .actionSheet)
+        let a = UIAlertController(title: "Extensões", message: "Na página da extensão, toque em Instalar no Vela. A compatibilidade depende do WebKit.", preferredStyle: .actionSheet)
+        if StorePackage.id(web.url) != nil {
+            a.addAction(UIAlertAction(title:"Instalar no Vela",style:.default) { _ in self.installFromStore() })
+        }
+        a.addAction(UIAlertAction(title:"Abrir Chrome Web Store",style:.default) { _ in self.openStore() })
         a.addAction(UIAlertAction(title: "Importar ZIP", style: .default) { _ in
             self.present(UIDocumentPickerViewController.makePicker(self), animated: true)
         })
@@ -499,8 +523,10 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
             let name = ext.displayName ?? "Extensão"
             let sites = ext.allRequestedMatchPatterns.map { $0.string }.sorted()
             let permissions = ext.requestedPermissions.map { $0.rawValue }.sorted()
+            let origin = file.deletingPathExtension().lastPathComponent
+            let source = origin.count == 32 ? "Chrome Web Store • ID verificado\n" + origin + "\n\n" : ""
             let details = "Pode ler e alterar dados nos sites indicados até ser removida. Instale apenas código confiável.\n\nSites: " + (sites.isEmpty ? "nenhum" : sites.joined(separator: ", ")) + "\nPermissões: " + (permissions.isEmpty ? "nenhuma" : permissions.joined(separator: ", "))
-            let a = UIAlertController(title: name, message: ([details] + ext.errors.map { $0.localizedDescription }).joined(separator: "\n"), preferredStyle: .alert)
+            let a = UIAlertController(title: name, message: ([source + details] + ext.errors.map { $0.localizedDescription }).joined(separator: "\n"), preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "Cancelar", style: .cancel) { _ in try? fm.removeItem(at: file) })
             a.addAction(UIAlertAction(title: "Instalar", style: .default) { _ in
                 Task {
@@ -1046,6 +1072,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         let host = UIHostingController(rootView:screen)
         host.view.backgroundColor = .clear
         grid = host
+        syncStore()
         targetRect = nil
         web.takeSnapshot(with:config) { [weak self,weak host] image,_ in
             guard let self, let host, self.grid === host else { return }
@@ -1118,6 +1145,7 @@ extension Browser: UNUserNotificationCenterDelegate {
             host.view.removeFromSuperview()
             host.removeFromParent()
             self.grid = nil
+            self.syncStore()
         }
     }
     @objc private func persist() {
@@ -1372,5 +1400,148 @@ extension Browser: UNUserNotificationCenterDelegate {
             }
         }
         completionHandler()
+    }
+}
+
+import CryptoKit
+import Security
+
+private enum StorePackage {
+    static func id(_ url:URL?) -> String? {
+        guard let url,url.scheme == "https",url.host == "chromewebstore.google.com" || url.host == "chrome.google.com",
+              url.pathComponents.contains("detail"),let code = url.pathComponents.last,
+              code.utf8.count == 32,code.utf8.allSatisfy({ (97...112).contains($0) }) else { return nil }
+        return code
+    }
+    static func failure(_ text:String) -> NSError {
+        NSError(domain:"Vela.Store",code:1,userInfo:[NSLocalizedDescriptionKey:text])
+    }
+    static var invalid: NSError { failure("Não foi possível confirmar a assinatura e o identificador do pacote CRX3.") }
+    static func fields(_ bytes:Data) throws -> [Int:[Data]] {
+        var cursor = 0
+        func number() throws -> Int {
+            var value = 0
+            for shift in stride(from:0,to:35,by:7) {
+                guard cursor < bytes.count else { throw invalid }
+                let b = bytes[cursor]
+                cursor += 1
+                value |= Int(b & 127) << shift
+                if b < 128 { return value }
+            }
+            throw invalid
+        }
+        var result = [Int:[Data]]()
+        while cursor < bytes.count {
+            let tag = try number()
+            guard tag & 7 == 2 else { throw invalid }
+            let length = try number()
+            guard length <= bytes.count - cursor else { throw invalid }
+            result[tag >> 3,default:[]].append(bytes.subdata(in:cursor..<(cursor+length)))
+            cursor += length
+        }
+        return result
+    }
+    static func publicKey(_ spki:Data, rsa:Bool) -> SecKey? {
+        var pos = 0
+        func block(_ tag:UInt8) -> Range<Int>? {
+            guard pos+2 <= spki.count,spki[pos] == tag else { return nil }
+            pos += 1
+            var len = Int(spki[pos]); pos += 1
+            if len >= 128 {
+                let n = len-128
+                guard (1...4).contains(n),pos+n <= spki.count else { return nil }
+                len = 0
+                for _ in 0..<n { len = (len << 8) | Int(spki[pos]); pos += 1 }
+            }
+            guard pos+len <= spki.count else { return nil }
+            return pos..<(pos+len)
+        }
+        guard let root = block(48),root.upperBound == spki.count,let algorithm = block(48) else { return nil }
+        pos = algorithm.upperBound
+        guard let key = block(3),key.count > 1,spki[pos] == 0 else { return nil }
+        let raw = spki.subdata(in:(pos+1)..<key.upperBound)
+        let attrs = [kSecAttrKeyType:rsa ? kSecAttrKeyTypeRSA : kSecAttrKeyTypeECSECPrimeRandom,kSecAttrKeyClass:kSecAttrKeyClassPublic] as CFDictionary
+        return SecKeyCreateWithData(raw as CFData,attrs,nil)
+    }
+    static func unpack(_ data:Data,id:String) throws -> Data {
+        guard data.count > 16, data.prefix(8) == Data([67,114,50,52,3,0,0,0]) else { throw invalid }
+        let size = (8..<12).reversed().reduce(0) { ($0 << 8) | Int(data[$1]) }
+        guard size < 1_048_576, size+16 < data.count else { throw invalid }
+        let header = try fields(data.subdata(in:12..<(12+size)))
+        guard let signed = header[10000]?.first,let rawID = try fields(signed)[1]?.first,rawID.count == 16 else { throw invalid }
+        let name = String(decoding:rawID.flatMap { [97+($0 >> 4),97+($0 & 15)] },as:UTF8.self)
+        guard name == id else { throw invalid }
+        let zip = data.subdata(in:(12+size)..<data.count)
+        guard zip.starts(with:[80,75,3,4]) else { throw invalid }
+        var hash = SHA256()
+        hash.update(data:Data("CRX3 SignedData\0".utf8))
+        var length = UInt32(signed.count).littleEndian
+        withUnsafeBytes(of:&length) { hash.update(bufferPointer:$0) }
+        hash.update(data:signed)
+        hash.update(data:zip)
+        let digest = Data(hash.finalize())
+        for type in [2,3] {
+            for proof in header[type] ?? [] {
+                let pair = try fields(proof)
+                guard let encoded = pair[1]?.first,let signature = pair[2]?.first,
+                      Data(SHA256.hash(data:encoded).prefix(16)) == rawID,
+                      let key = publicKey(encoded,rsa:type == 2) else { continue }
+                let algorithms:[SecKeyAlgorithm] = type == 2 ? [.rsaSignatureDigestPKCS1v15SHA256,.rsaSignatureDigestPSSSHA256] : [.ecdsaSignatureDigestX962SHA256]
+                for algorithm in algorithms where SecKeyVerifySignature(key,algorithm,digest as CFData,signature as CFData,nil) { return zip }
+            }
+        }
+        throw invalid
+    }
+    static func download(_ id:String) async throws -> URL {
+        let url = URL(string:"https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140.0.0.0&acceptformat=crx3&x=id%3D" + id + "%26installsource%3Dondemand%26uc")!
+        let session = URLSession(configuration:.ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (file,res) = try await session.download(from:url)
+        guard let http = res as? HTTPURLResponse,http.statusCode == 200,res.url?.scheme == "https",let host = res.url?.host,
+              host == "clients2.google.com" || host.hasSuffix(".googleusercontent.com") || host.hasSuffix(".gvt1.com") || host.hasSuffix(".google.com") else {
+            throw failure("A loja não disponibilizou o pacote desta extensão.")
+        }
+        let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        guard size > 0,size <= 100*1024*1024 else { throw failure("Pacote vazio ou maior que 100 MB.") }
+        let zip = try unpack(Data(contentsOf:file,options:.mappedIfSafe),id:id)
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent(id+".zip")
+        try zip.write(to:dest,options:.atomic)
+        return dest
+    }
+}
+extension Browser {
+    private func syncStore() {
+        let visible = StorePackage.id(web.url) != nil && !immersive && !address.isEditing && grid == nil
+        let alpha: CGFloat = visible ? 1 : 0
+        guard storeButton.alpha != alpha else { return }
+        storeButton.isUserInteractionEnabled = visible
+        UIView.animate(withDuration:0.24,delay:0,options:.beginFromCurrentState) {
+            self.storeButton.alpha = alpha
+            self.storeButton.transform = visible ? .identity : CGAffineTransform(translationX:0,y:12)
+        }
+    }
+    @objc private func installFromStore() {
+        guard let id = StorePackage.id(web.url), !downloading else { return }
+        if installed.contains(where:{ $0.2.lastPathComponent == id+".zip" }) {
+            alert("Já instalada","Esta extensão já está no Vela. Abra o menu Extensões para gerenciá-la.")
+            return
+        }
+        downloading = true
+        storeButton.configuration?.title = "Baixando…"
+        storeButton.isEnabled = false
+        Task {
+            defer {
+                downloading = false
+                storeButton.configuration?.title = "Instalar no Vela"
+                storeButton.isEnabled = true
+            }
+            do {
+                let file = try await StorePackage.download(id)
+                await review(file)
+            } catch { await showWhenReady("Não foi possível instalar",error.localizedDescription) }
+        }
+    }
+    @objc private func openStore() {
+        newPage(LinkItem(URL(string:"https://chromewebstore.google.com/category/extensions?hl=pt-BR")!))
     }
 }

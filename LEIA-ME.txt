@@ -1,4 +1,4 @@
-Vela 0.5 • iPhone
+Vela 0.6 • iPhone
 
 Deslize a barra de endereço para a esquerda para avançar uma aba ou para a direita para voltar à anterior. Toque nos quadrados sobrepostos para ver as abas, em + para abrir o Google ou no X da prévia para fechar a aba. A lupa filtra as abas, o botão ao lado alterna entre uma e duas colunas e o botão azul confirma a seleção. Se fechar a última, o Vela abre o Google. O app mantém no iPhone a sessão, os sites recentes, os termos pesquisados, favoritos, páginas para ler e abas fechadas. A posição vertical é aproximada em páginas dinâmicas. Não são restaurados formulários, vídeos ou o histórico de navegação interno de cada aba.
 
@@ -10,8 +10,9 @@ Menu da página
 O zoom é salvo por site. A tradução abre o Google Tradutor em outra aba após confirmação. Me avisar usa notificações locais. A Lista de Leitura salva links, sem cópia offline. Reproduzir animações retoma animações web controláveis por JavaScript e SVG. Ocultar itens vale até recarregar a página. Mostrar itens ocultos restaura os elementos ou cancela a seleção. Conteúdo dentro de quadros de outros sites pode não responder.
 
 Extensões
+Abra o menu de três linhas > Extensões > Abrir Chrome Web Store. Na página de uma extensão, use Instalar no Vela acima da barra. Confira a origem e as permissões. O Vela verifica a assinatura CRX3 do desenvolvedor e o ID antes de apresentar a confirmação. Nem toda extensão funciona no WebKit. O Vela não atualiza extensões automaticamente.
 Abra https://example.com e use o menu de três linhas > Extensões > Importar ZIP. Selecione Teste.zip sem extrair. A extensão de exemplo deve deixar o fundo azul-escuro e o título verde-água. Para remover, abra o menu da extensão e toque em Remover.
-Use ZIPs confiáveis com manifest.json na raiz. Uma extensão pode ler e modificar dados nos sites autorizados até ser removida. A compatibilidade depende do WebKit. Não há loja integrada nem suporte direto a CRX.
+Use ZIPs confiáveis com manifest.json na raiz. Uma extensão pode ler e modificar dados nos sites autorizados até ser removida. A compatibilidade depende do WebKit. A instalação local continua aceitando ZIP.
 
 Desenvolvimento
 Abra Vela.xcodeproj no Xcode 26 ou posterior. O fluxo Gerar IPA apenas compila e empacota o app para arm64. O simulador usa um fluxo manual independente.
