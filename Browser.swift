@@ -1293,6 +1293,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         case "webOnly":
             webOnly.toggle()
             pages.forEach { $0.view.allowsLinkPreview = !webOnly }
+            if webOnly && web.url?.host == "open.spotify.com" { web.reload() }
             toast(webOnly ? "Apenas Web ativado" : "Apenas Web desativado")
         case "shortcut": editShortcut(item)
         case "extensions": extensionsMenu()
@@ -1536,22 +1537,44 @@ extension Browser {
         get { !UserDefaults.standard.bool(forKey:"externalAppLinks") }
         set { UserDefaults.standard.set(!newValue,forKey:"externalAppLinks") }
     }
-    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
-        guard webOnly,let url = action.request.url,let scheme = url.scheme?.lowercased() else { decisionHandler(.allow); return }
-        guard ["https","http","about","data","blob","javascript","webkit-extension"].contains(scheme) else {
-            decisionHandler(.cancel)
-            if action.navigationType == .linkActivated && webView === web { toast("Apenas Web • app externo bloqueado") }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard webOnly else { decisionHandler(.allow, preferences); return }
+        guard let url = action.request.url, let scheme = url.scheme?.lowercased() else {
+            decisionHandler(.cancel, preferences)
             return
         }
         let top = action.targetFrame?.isMainFrame ?? true
-        if top && (scheme == "https" || scheme == "http") && action.request.httpMethod == "GET" &&
-           (action.navigationType == .linkActivated || action.targetFrame == nil) {
-            decisionHandler(.cancel)
-            if action.targetFrame == nil { newPage(LinkItem(url)) }
-            else { webView.load(action.request) }
+        if scheme == "spotify" {
+            decisionHandler(.cancel, preferences)
+            // Only map explicit music links. Ignore automatic app launches and auth callbacks.
+            if top && action.navigationType == .linkActivated {
+                let parts = url.absoluteString.split(separator:":")
+                if parts.count == 3, ["album","artist","track","episode","show","playlist"].contains(String(parts[1])),
+                   parts[2].count == 22, parts[2].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                   let target = URL(string:"https://open.spotify.com/" + String(parts[1]) + "/" + String(parts[2])) {
+                    webView.load(URLRequest(url:target))
+                }
+            }
             return
         }
-        decisionHandler(.allow)
+        guard ["https","http","about","data","blob","javascript","webkit-extension"].contains(scheme) else {
+            decisionHandler(.cancel, preferences)
+            if action.navigationType == .linkActivated && webView === web { toast("Apenas Web • app externo bloqueado") }
+            return
+        }
+        if top && url.host?.lowercased() == "open.spotify.com" {
+            preferences.preferredContentMode = .desktop
+        }
+        // WebKit WKNavigationDelegatePrivate.h: _WKNavigationActionPolicyAllowWithoutTryingAppLink.
+        // Apply at policy time, including navigations initiated by scripts and redirects.
+        let inBrowser = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)
+        if scheme == "http" || scheme == "https" {
+            decisionHandler(inBrowser ?? .cancel, preferences)
+        } else {
+            decisionHandler(.allow, preferences)
+        }
     }
 
     @objc private func displayMenu() {
