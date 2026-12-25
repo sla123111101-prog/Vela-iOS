@@ -91,6 +91,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode:.default)
         web = make(LinkItem(home)).view
         UNUserNotificationCenter.current().delegate = self
         NotificationCenter.default.addObserver(self,selector:#selector(persist),name:UIApplication.willResignActiveNotification,object:nil)
@@ -99,6 +100,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         address.delegate = self
         address.placeholder = "Site ou busca"
         address.keyboardType = .webSearch
+        address.textContentType = .URL
         address.autocapitalizationType = .none
         address.autocorrectionType = .no
         address.returnKeyType = .go
@@ -223,8 +225,9 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let inset = immersive ? 0 : view.safeAreaInsets.bottom + 64
-        if web.scrollView.contentInset.bottom != inset {
+        let keyboard = max(0,view.bounds.maxY - view.keyboardLayoutGuide.layoutFrame.minY)
+        let inset = immersive ? 0 : (address.isEditing ? view.safeAreaInsets.bottom : max(view.safeAreaInsets.bottom,keyboard)) + 64
+        if abs(web.scrollView.contentInset.bottom - inset) > 0.5 {
             web.scrollView.contentInset.bottom = inset
             web.scrollView.verticalScrollIndicatorInsets.bottom = inset
         }
@@ -323,7 +326,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
                 target.scrollView.contentInset.bottom = web.scrollView.contentInset.bottom
                 target.transform = CGAffineTransform(translationX:-direction*distance,y:0)
                 stage.addSubview(target)
-                if target.url == nil && !target.isLoading { target.load(URLRequest(url:page.item.url)) }
+                if target.url == nil && !target.isLoading { target.visit(page.item.url) }
                 incomingTitle.font = address.font
                 incomingTitle.textColor = .label
                 incomingTitle.textAlignment = .center
@@ -432,14 +435,14 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         if !text.contains(" "), let url = URL(string: input),
            let host = url.host, host.contains(".") || host == "localhost",
            ["https","http"].contains(url.scheme?.lowercased() ?? "") {
-            web.load(URLRequest(url: url))
+            web.visit(url)
         } else {
             model.data.queries.removeAll { $0 == text }
             model.data.queries.insert(text,at:0)
             model.data.queries = Array(model.data.queries.prefix(60))
             var search = URLComponents(string: "https://www.google.com/search")!
             search.queryItems = [URLQueryItem(name: "q", value: text)]
-            if let url = search.url { web.load(URLRequest(url: url)) }
+            if let url = search.url { web.visit(url) }
         }
         return true
     }
@@ -996,8 +999,16 @@ extension Browser: UNUserNotificationCenterDelegate {
     private var current: Page { pages.first { $0.view === web }! }
     private func make(_ item:LinkItem, config:WKWebViewConfiguration? = nil) -> Page {
         let c = config ?? WKWebViewConfiguration()
-        if config == nil { c.webExtensionController = engine; c.allowsInlineMediaPlayback = true }
+        if config == nil {
+            c.webExtensionController = engine
+            c.allowsInlineMediaPlayback = true
+            c.allowsAirPlayForMediaPlayback = true
+            c.websiteDataStore = .default()
+            c.defaultWebpagePreferences.preferredContentMode = SiteMode.desktop(item.url) ? .desktop : .mobile
+            c.userContentController.addUserScript(WKUserScript(source:Self.signInHints,injectionTime:.atDocumentEnd,forMainFrameOnly:false,in:.defaultClient))
+        }
         let w = WKWebView(frame:.zero,configuration:c)
+        SiteMode.apply(w,to:item.url)
         w.navigationDelegate = self
         w.uiDelegate = self
         w.isFindInteractionEnabled = true
@@ -1032,7 +1043,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         }
         engine.didActivateTab(page,previousActiveTab:prior)
         observe()
-        if load && web.url == nil && !web.isLoading { web.load(URLRequest(url:page.item.url)) }
+        if load && web.url == nil && !web.isLoading { web.visit(page.item.url) }
         syncBar()
         view.setNeedsLayout()
         persist()
@@ -1181,7 +1192,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         }
         prepared = true
         if model.data.lastFull == true { layout(true) }
-        web.load(URLRequest(url:current.item.url))
+        web.visit(current.item.url)
         if let url = delayedLink { delayedLink = nil; receiveShortcut(url) }
         if let item = notificationItem { newPage(item); notificationItem = nil }
     }
@@ -1215,7 +1226,7 @@ extension Browser: UNUserNotificationCenterDelegate {
             guard let self else { return }
             self.address.resignFirstResponder()
             if index == 4 { self.model.data.closed.removeAll { $0.url == item.url }; self.newPage(item) }
-            else { self.current.pending = item.y; self.web.load(URLRequest(url:item.url)) }
+            else { self.current.pending = item.y; self.web.visit(item.url) }
         },submit:{ [weak self] text in
             guard let self else { return }
             self.address.text = text
@@ -1290,6 +1301,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         switch key {
         case "zoom": adjustZoom()
         case "online": toggleSuggestions()
+        case "desktop": toggleDesktop()
         case "webOnly":
             webOnly.toggle()
             pages.forEach { $0.view.allowsLinkPreview = !webOnly }
@@ -1540,6 +1552,11 @@ extension Browser {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        if action.targetFrame?.isMainFrame == true, let destination = action.request.url,
+           ["http","https"].contains(destination.scheme ?? "") {
+            preferences.preferredContentMode = SiteMode.desktop(destination) ? .desktop : .mobile
+            SiteMode.apply(webView,to:destination)
+        }
         guard webOnly else { decisionHandler(.allow, preferences); return }
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else {
             decisionHandler(.cancel, preferences)
@@ -1554,7 +1571,7 @@ extension Browser {
                 if parts.count == 3, ["album","artist","track","episode","show","playlist"].contains(String(parts[1])),
                    parts[2].count == 22, parts[2].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
                    let target = URL(string:"https://open.spotify.com/" + String(parts[1]) + "/" + String(parts[2])) {
-                    webView.load(URLRequest(url:target))
+                    webView.visit(target)
                 }
             }
             return
@@ -1564,9 +1581,7 @@ extension Browser {
             if action.navigationType == .linkActivated && webView === web { toast("Apenas Web • app externo bloqueado") }
             return
         }
-        if top && url.host?.lowercased() == "open.spotify.com" {
-            preferences.preferredContentMode = .desktop
-        }
+
         // WebKit WKNavigationDelegatePrivate.h: _WKNavigationActionPolicyAllowWithoutTryingAppLink.
         // Apply at policy time, including navigations initiated by scripts and redirects.
         let inBrowser = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)
@@ -1656,6 +1671,7 @@ extension Browser {
         divider()
         row("Tela Cheia","arrow.up.left.and.arrow.down.right","full")
         row("Apenas Web","globe","webOnly",webOnly)
+        row("Versão para computador","desktopcomputer","desktop",SiteMode.desktop(web.url))
         row("Buscar na Página","doc.text.magnifyingglass","find")
         row("Zoom da Página","plus.magnifyingglass","zoom")
         row("Me Avisar","bell","remind")
@@ -1834,4 +1850,74 @@ extension Browser {
         layout(site.full)
         syncBar()
     }
+}
+
+import AVFoundation
+
+private enum SiteMode {
+    static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    static func desktop(_ url:URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        let modes = UserDefaults.standard.dictionary(forKey:"desktopByHost") as? [String:Bool] ?? [:]
+        return modes[host] ?? (host == "open.spotify.com")
+    }
+    static func set(_ value:Bool,for host:String) {
+        var modes = UserDefaults.standard.dictionary(forKey:"desktopByHost") as? [String:Bool] ?? [:]
+        modes[host.lowercased()] = value
+        UserDefaults.standard.set(modes,forKey:"desktopByHost")
+    }
+    static func apply(_ w:WKWebView,to url:URL?) {
+        let agent = desktop(url) ? desktopUA : nil
+        if w.customUserAgent != agent { w.customUserAgent = agent }
+    }
+}
+private extension WKWebView {
+    func visit(_ url:URL) {
+        SiteMode.apply(self,to:url)
+        load(URLRequest(url:url))
+    }
+}
+extension Browser {
+    private func toggleDesktop() {
+        guard let url = web.url, let host = url.host, ["http","https"].contains(url.scheme ?? "") else { return }
+        let desktop = !SiteMode.desktop(url)
+        SiteMode.set(desktop,for:host)
+        SiteMode.apply(web,to:url)
+        current.pending = max(0,web.scrollView.contentOffset.y)
+        web.reloadFromOrigin()
+        toast(desktop ? "Versão para computador" : "Versão para celular")
+    }
+    // WebKit provides the focused document URL to Password AutoFill. Supply missing
+    // semantic hints only. No value access, native message handler or credential store.
+    private static let signInHints = #"""
+    (() => {
+      if (location.protocol !== 'https:') return;
+      const hint = field => {
+        if (!(field instanceof HTMLInputElement) || field.disabled || field.readOnly) return;
+        const form = field.form;
+        if (!form || form.autocomplete === 'off') return;
+        const action = new URL(form.action || location.href,location.href);
+        if (action.origin !== location.origin || action.protocol !== 'https:') return;
+        const inputs = Array.from(form.elements).filter(e => e instanceof HTMLInputElement);
+        const pass = inputs.filter(e => e.type === 'password');
+        if (pass.length !== 1 || inputs.some(e => e.autocomplete.includes('new-password'))) return;
+        const p = pass[0];
+        const login = [form.id,form.name,location.pathname,p.name,p.id].join(' ');
+        if (/signup|sign.up|register|registration|reset|recover|create.account|change.password|confirm.password|cadastro|nova.senha/i.test(login)) return;
+        const candidates = inputs.slice(0,inputs.indexOf(p)).filter(e =>
+            (e.type === 'email' || e.type === 'text' || e.type === 'tel') &&
+            !e.disabled && !e.readOnly && e.getClientRects().length &&
+            (e.type === 'email' || /username|user|e.?mail|login|usuario|identifier/i.test(e.id+' '+e.name)));
+        if (candidates.length !== 1) return;
+        const u = candidates[0];
+        if (field !== u && field !== p) return;
+        if (!u.hasAttribute('autocomplete')) u.setAttribute('autocomplete','username');
+        if (!p.hasAttribute('autocomplete')) p.setAttribute('autocomplete','current-password');
+      };
+      const handle = event => hint(event.target);
+      document.addEventListener('pointerdown',handle,true);
+      document.addEventListener('focus',handle,true);
+      document.querySelectorAll('input[type="password"]').forEach(hint);
+    })();
+    """#
 }

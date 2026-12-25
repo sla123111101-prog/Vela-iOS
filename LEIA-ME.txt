@@ -1,4 +1,4 @@
-Vela 0.8 • iPhone
+Vela 0.9 • iPhone
 
 Deslize a barra de endereço para a esquerda para avançar uma aba ou para a direita para voltar à anterior. Toque nos quadrados sobrepostos para ver as abas, em + para abrir o Google ou no X da prévia para fechar a aba. A lupa filtra as abas, o botão ao lado alterna entre uma e duas colunas e o botão azul confirma a seleção. Se fechar a última, o Vela abre o Google. O app mantém no iPhone a sessão, os sites recentes, os termos pesquisados, favoritos, páginas para ler e abas fechadas. A posição vertical é aproximada em páginas dinâmicas. Não são restaurados formulários, vídeos ou o histórico de navegação interno de cada aba.
 
@@ -7,7 +7,9 @@ Toque no domínio para acessar Preferidos, Visualizados recentemente, Sugestões
 Abra o menu de três linhas e toque em Tela Cheia. Role o menu se necessário. Toque uma vez com três dedos para sair. O iOS controla o indicador inferior. No iOS 26 ou posterior a barra usa Liquid Glass, em versões anteriores usa material translúcido.
 
 Menu da página
-Apenas Web vem ativado. Em open.spotify.com o Vela solicita a versão para computador. A política interna de navegação do WebKit que evita abrir apps pode mudar no iOS e não é indicada para publicação na App Store. O Vela mantém links web tocados na aba e bloqueia esquemas de apps externos. Desative pelo mesmo menu para restaurar o comportamento padrão do WebKit. O modo não garante que sites que exigem um aplicativo tenham uma versão funcional para celular.
+Versão para computador altera a apresentação e identificação do navegador, recarrega a página e salva a escolha por domínio. Vem ligada para open.spotify.com. O Spotify pode exigir recursos de reprodução protegida indisponíveis no WebKit do Vela. O modo Apenas Web é independente.
+Em formulários de login HTTPS, o Vela adiciona indicações de usuário e senha quando ausentes e identificáveis. O iOS usa a URL do documento e controla quais sugestões aparecem. Ative Senhas em Ajustes > Geral > Preenchimento Automático e Senhas e use a chave do teclado se não houver sugestão.
+Apenas Web vem ativado. A política interna de navegação do WebKit que evita abrir apps pode mudar no iOS e não é indicada para publicação na App Store. O Vela mantém links web tocados na aba e bloqueia esquemas de apps externos. Desative pelo mesmo menu para restaurar o comportamento padrão do WebKit. O modo não garante que sites que exigem um aplicativo tenham uma versão funcional para celular.
 A sessão preserva a tela cheia ao reabrir. Saia com um toque de três dedos.
 Para criar um atalho, use Adicionar à Tela de Início, escolha nome, foto ou ícone e tela cheia. Salve o ícone em Arquivos. Abra Atalhos pelo botão, adicione a ação Abrir URLs e cole o link copiado. Nos detalhes do atalho selecione Adicionar à Tela de Início, defina o nome e use Selecionar Arquivo no ícone. O link usa um identificador local, válido apenas com o Vela instalado neste aparelho.
 O zoom é salvo por site. A tradução abre o Google Tradutor em outra aba após confirmação. Me avisar usa notificações locais. A Lista de Leitura salva links, sem cópia offline. Reproduzir animações retoma animações web controláveis por JavaScript e SVG. Ocultar itens vale até recarregar a página. Mostrar itens ocultos restaura os elementos ou cancela a seleção. Conteúdo dentro de quadros de outros sites pode não responder.
