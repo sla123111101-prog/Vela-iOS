@@ -20,6 +20,10 @@ class Scene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = Browser()
         self.window = window
         window.makeKeyAndVisible()
+        if let url = options.urlContexts.first?.url { (window.rootViewController as? Browser)?.receiveShortcut(url) }
+    }
+    func scene(_ scene:UIScene,openURLContexts contexts:Set<UIOpenURLContext>) {
+        if let url = contexts.first?.url { (window?.rootViewController as? Browser)?.receiveShortcut(url) }
     }
 }
 
@@ -30,6 +34,9 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
     private var panel: UIViewController?
     private var prepared = false
     private var notificationItem: LinkItem?
+    private var delayedLink:URL?
+    private var menuView:UIControl?
+    private var menuBox:UIView?
     private let engine = WKWebExtensionController()
     private let address = UITextField()
     private let storeButton = UIButton(type:.system)
@@ -133,10 +140,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         let toolWidth = tools.widthAnchor.constraint(equalToConstant:48)
         toolWidth.priority = .init(999)
         toolWidth.isActive = true
-        tools.showsMenuAsPrimaryAction = true
-        tools.menu = UIMenu(children:[UIDeferredMenuElement.uncached { [weak self] finish in
-            finish(self?.pageMenu().children ?? [])
-        }])
+        tools.addTarget(self,action:#selector(displayMenu),for:.touchUpInside)
         search.addArrangedSubview(tools)
         search.addArrangedSubview(address)
         search.addArrangedSubview(button("arrow.clockwise", "Recarregar", #selector(refresh), refreshButton))
@@ -398,6 +402,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         view.endEditing(true)
         view.layoutIfNeeded()
         immersive = full
+        persist()
         syncStore()
         bar.isUserInteractionEnabled = !full
         let duration = UIAccessibility.isReduceMotionEnabled ? 0.18 : 0.42
@@ -455,7 +460,7 @@ final class Browser: UIViewController, UITextFieldDelegate, UIDocumentPickerDele
         present(a, animated: true)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard webView === web, (error as NSError).code != NSURLErrorCancelled else { return }
+        guard webView === web, (error as NSError).code != NSURLErrorCancelled, !((error as NSError).domain == "WebKitErrorDomain" && (error as NSError).code == 102) else { return }
         showBar()
         alert("Falha ao abrir o site", error.localizedDescription)
     }
@@ -619,6 +624,7 @@ struct Shelf: Codable {
     var reading = [LinkItem]()
     var closed = [LinkItem]()
     var open = [LinkItem]()
+    var lastFull: Bool?
     var selected = 0
     var queries = [String]()
     var online = false
@@ -995,6 +1001,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         w.navigationDelegate = self
         w.uiDelegate = self
         w.isFindInteractionEnabled = true
+        w.allowsLinkPreview = !webOnly
         w.allowsBackForwardNavigationGestures = true
         w.scrollView.contentInsetAdjustmentBehavior = .never
         w.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -1152,6 +1159,7 @@ extension Browser: UNUserNotificationCenterDelegate {
         guard prepared, !pages.isEmpty else { return }
         current.capture()
         model.data.open = pages.map { $0.item }
+        model.data.lastFull = immersive
         model.data.selected = pages.firstIndex(of:current) ?? 0
         if let bytes = try? JSONEncoder().encode(model.data) {
             try? bytes.write(to:URL.applicationSupportDirectory.appendingPathComponent("session.json"),options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
@@ -1172,7 +1180,9 @@ extension Browser: UNUserNotificationCenterDelegate {
             UserDefaults.standard.set(true,forKey:"seed04")
         }
         prepared = true
+        if model.data.lastFull == true { layout(true) }
         web.load(URLRequest(url:current.item.url))
+        if let url = delayedLink { delayedLink = nil; receiveShortcut(url) }
         if let item = notificationItem { newPage(item); notificationItem = nil }
     }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
@@ -1245,44 +1255,12 @@ extension Browser: UNUserNotificationCenterDelegate {
             host.removeFromParent()
         }
     }
-    private func pageMenu() -> UIMenu {
-        func action(_ title:String,_ symbol:String,_ key:String) -> UIAction {
-            UIAction(title:title,image:UIImage(systemName:symbol) ?? UIImage(systemName:"globe")) { [weak self] _ in
-                self?.performTool(key)
-            }
-        }
-        func group(_ items:[UIMenuElement]) -> UIMenu { UIMenu(options:.displayInline,children:items) }
-        let zoom = UIMenu(title:"Zoom da Página",image:UIImage(systemName:"plus.magnifyingglass"),children:[50,75,85,90,100,110,125,150,175,200,250,300].map { percent in
-            UIAction(title:"\(percent)%",state:Int((web.pageZoom * 100).rounded()) == percent ? .on : .off) { [weak self] _ in
-                guard let self else { return }
-                let value = Double(percent)/100
-                UIView.transition(with:self.stage,duration:0.24,options:.transitionCrossDissolve) { self.web.pageZoom = value }
-                self.model.data.zoom[self.web.url?.host ?? ""] = value
-                self.persist()
-            }
-        })
-        let online = UIAction(title:"Sugestões do Google",image:UIImage(systemName:"magnifyingglass"),state:model.data.online ? .on : .off) { [weak self] _ in
-            guard let self else { return }
-            if self.model.data.online { self.model.data.online = false; self.persist(); return }
-            let a = UIAlertController(title:"Sugestões do Google",message:"O texto da busca será enviado ao Google enquanto você digita.",preferredStyle:.alert)
-            a.addAction(UIAlertAction(title:"Cancelar",style:.cancel))
-            a.addAction(UIAlertAction(title:"Ativar",style:.default) { _ in self.model.data.online = true; self.persist() })
-            self.present(a,animated:true)
-        }
-        return UIMenu(children:[
-            group([action("Traduzir Site…","translate","translate")]),
-            group([action("Compartilhar","square.and.arrow.up","share"),
-                   action("Adicionar a Favoritos","bookmark","save"),
-                   action("Adicionar Favorito a…","book.badge.plus","folder")]),
-            group([action("Buscar na Página","doc.text.magnifyingglass","find"),zoom,
-                   action("Me Avisar","bell","remind"),
-                   action("Reproduzir Todas as Animações","play.circle","play"),
-                   action("Ocultar Itens que Distraem","eye.slash","hide")]),
-            group([action("Tela Cheia","arrow.up.left.and.arrow.down.right","full"),
-                   action("Lista de Leitura","eyeglasses","read"),
-                   action("Mostrar Itens Ocultos","eye","show"),
-                   action("Extensões","puzzlepiece.extension","extensions"),online])
-        ])
+    private func toggleSuggestions() {
+        if model.data.online { model.data.online = false; persist(); return }
+        let a = UIAlertController(title:"Sugestões do Google",message:"O texto da busca será enviado ao Google enquanto você digita.",preferredStyle:.alert)
+        a.addAction(UIAlertAction(title:"Cancelar",style:.cancel))
+        a.addAction(UIAlertAction(title:"Ativar",style:.default) { _ in self.model.data.online = true; self.persist() })
+        present(a,animated:true)
     }
     private func toast(_ text:String) {
         let label = UILabel()
@@ -1310,6 +1288,13 @@ extension Browser: UNUserNotificationCenterDelegate {
         var item = current.item
         let url = item.url
         switch key {
+        case "zoom": adjustZoom()
+        case "online": toggleSuggestions()
+        case "webOnly":
+            webOnly.toggle()
+            pages.forEach { $0.view.allowsLinkPreview = !webOnly }
+            toast(webOnly ? "Apenas Web ativado" : "Apenas Web desativado")
+        case "shortcut": editShortcut(item)
         case "extensions": extensionsMenu()
         case "full": full()
         case "find": web.findInteraction?.presentFindNavigator(showingReplace:false)
@@ -1511,7 +1496,7 @@ private enum StorePackage {
 }
 extension Browser {
     private func syncStore() {
-        let visible = StorePackage.id(web.url) != nil && !immersive && !address.isEditing && grid == nil
+        let visible = StorePackage.id(web.url) != nil && !immersive && !address.isEditing && grid == nil && menuView == nil
         let alpha: CGFloat = visible ? 1 : 0
         guard storeButton.alpha != alpha else { return }
         storeButton.isUserInteractionEnabled = visible
@@ -1543,5 +1528,287 @@ extension Browser {
     }
     @objc private func openStore() {
         newPage(LinkItem(URL(string:"https://chromewebstore.google.com/category/extensions?hl=pt-BR")!))
+    }
+}
+
+extension Browser {
+    private var webOnly: Bool {
+        get { !UserDefaults.standard.bool(forKey:"externalAppLinks") }
+        set { UserDefaults.standard.set(!newValue,forKey:"externalAppLinks") }
+    }
+    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
+        guard webOnly,let url = action.request.url,let scheme = url.scheme?.lowercased() else { decisionHandler(.allow); return }
+        guard ["https","http","about","data","blob","javascript","webkit-extension"].contains(scheme) else {
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated && webView === web { toast("Apenas Web • app externo bloqueado") }
+            return
+        }
+        let top = action.targetFrame?.isMainFrame ?? true
+        if top && (scheme == "https" || scheme == "http") && action.request.httpMethod == "GET" &&
+           (action.navigationType == .linkActivated || action.targetFrame == nil) {
+            decisionHandler(.cancel)
+            if action.targetFrame == nil { newPage(LinkItem(url)) }
+            else { webView.load(action.request) }
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    @objc private func displayMenu() {
+        guard menuView == nil, !immersive else { return }
+        let cover = UIControl(frame:view.bounds)
+        cover.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        cover.addTarget(self,action:#selector(cancelMenu),for:.touchUpInside)
+        let effect:UIVisualEffect
+        if #available(iOS 26.0,*) { effect = UIGlassEffect(style:.regular) }
+        else { effect = UIBlurEffect(style:.systemMaterial) }
+        let box = UIVisualEffectView(effect:effect)
+        box.layer.cornerCurve = .continuous
+        box.layer.cornerRadius = 30
+        box.clipsToBounds = true
+        let scroll = UIScrollView()
+        let list = UIStackView()
+        list.axis = .vertical
+        list.isLayoutMarginsRelativeArrangement = true
+        list.directionalLayoutMargins = .init(top:10,leading:10,bottom:10,trailing:10)
+        cover.addSubview(box)
+        box.contentView.addSubview(scroll)
+        scroll.addSubview(list)
+        view.addSubview(cover)
+        for v in [box,scroll,list] { v.translatesAutoresizingMaskIntoConstraints = false }
+        let safe = cover.safeAreaLayoutGuide
+        let align = box.leadingAnchor.constraint(equalTo:bar.leadingAnchor,constant:44)
+        align.priority = .defaultHigh
+        let width = box.widthAnchor.constraint(equalToConstant:278)
+        width.priority = .init(999)
+        let height = box.heightAnchor.constraint(equalToConstant:700)
+        height.priority = .init(999)
+        NSLayoutConstraint.activate([
+            align,width,height,
+            box.leadingAnchor.constraint(greaterThanOrEqualTo:safe.leadingAnchor,constant:10),
+            box.trailingAnchor.constraint(lessThanOrEqualTo:safe.trailingAnchor,constant:-10),
+            box.bottomAnchor.constraint(equalTo:bar.bottomAnchor),
+            box.topAnchor.constraint(greaterThanOrEqualTo:safe.topAnchor,constant:10),
+            scroll.leadingAnchor.constraint(equalTo:box.contentView.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo:box.contentView.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo:box.contentView.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo:box.contentView.bottomAnchor),
+            list.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor),
+            list.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo:scroll.contentLayoutGuide.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo:scroll.contentLayoutGuide.trailingAnchor),
+            list.widthAnchor.constraint(equalTo:scroll.frameLayoutGuide.widthAnchor)
+        ])
+        func divider() {
+            let line = UIView()
+            line.backgroundColor = .separator
+            line.heightAnchor.constraint(equalToConstant:0.5).isActive = true
+            list.addArrangedSubview(line)
+        }
+        func row(_ title:String,_ symbol:String,_ key:String,_ checked:Bool = false) {
+            var config = UIButton.Configuration.plain()
+            config.baseForegroundColor = .label
+            config.image = UIImage(systemName:symbol) ?? UIImage(systemName:"globe")
+            config.imagePadding = 12
+            config.title = title + (checked ? "  ✓" : "")
+            config.titleLineBreakMode = .byWordWrapping
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attrs = attributes
+                attrs.font = .systemFont(ofSize:16,weight:.medium)
+                return attrs
+            }
+            config.contentInsets = .init(top:10,leading:12,bottom:10,trailing:8)
+            let b = UIButton(configuration:config)
+            b.contentHorizontalAlignment = .leading
+            b.heightAnchor.constraint(greaterThanOrEqualToConstant:47).isActive = true
+            b.addAction(UIAction { [weak self] _ in self?.hideMenu(key) },for:.touchUpInside)
+            list.addArrangedSubview(b)
+        }
+        row("Traduzir Site…","translate","translate")
+        divider()
+        row("Compartilhar","square.and.arrow.up","share")
+        row("Adicionar a Favoritos","bookmark","save")
+        row("Adicionar Favorito a…","book.badge.plus","folder")
+        row("Adicionar à Tela de Início","plus.square","shortcut")
+        divider()
+        row("Tela Cheia","arrow.up.left.and.arrow.down.right","full")
+        row("Apenas Web","globe","webOnly",webOnly)
+        row("Buscar na Página","doc.text.magnifyingglass","find")
+        row("Zoom da Página","plus.magnifyingglass","zoom")
+        row("Me Avisar","bell","remind")
+        row("Reproduzir Todas as Animações","play.circle","play")
+        row("Ocultar Itens que Distraem","eye.slash","hide")
+        divider()
+        row("Lista de Leitura","eyeglasses","read")
+        row("Mostrar Itens Ocultos","eye","show")
+        row("Extensões","puzzlepiece.extension","extensions")
+        row("Sugestões do Google","magnifyingglass","online",model.data.online)
+        menuView = cover
+        menuBox = box
+        view.layoutIfNeeded()
+        box.transform = menuTransform(box)
+        cover.alpha = 0
+        UIView.animate(withDuration:0.38,delay:0,usingSpringWithDamping:0.87,initialSpringVelocity:0.15,options:.beginFromCurrentState,animations:{
+            box.transform = .identity
+            cover.alpha = 1
+            self.bar.alpha = 0
+            self.storeButton.alpha = 0
+        })
+    }
+    private func menuTransform(_ box:UIView) -> CGAffineTransform {
+        if UIAccessibility.isReduceMotionEnabled { return .identity }
+        let button = search.arrangedSubviews[0]
+        let point = button.convert(CGPoint(x:button.bounds.midX,y:button.bounds.midY),to:view)
+        return CGAffineTransform(translationX:point.x-box.center.x,y:point.y-box.center.y).scaledBy(x:0.17,y:0.08)
+    }
+    @objc private func cancelMenu() { hideMenu(nil) }
+    private func hideMenu(_ key:String?) {
+        guard let cover = menuView,let box = menuBox,cover.isUserInteractionEnabled else { return }
+        cover.isUserInteractionEnabled = false
+        let shrink = menuTransform(box)
+        UIView.animate(withDuration:0.39,delay:0,options:[.beginFromCurrentState,.curveEaseInOut],animations:{
+            box.transform = shrink
+            self.bar.alpha = key == "full" ? 0 : 1
+        }) { _ in
+            cover.removeFromSuperview()
+            self.menuView = nil
+            self.menuBox = nil
+            self.syncStore()
+            if let key { self.performTool(key) }
+        }
+        UIView.animate(withDuration:0.27,delay:0.10,options:[.curveEaseOut,.beginFromCurrentState]) { cover.alpha = 0 }
+    }
+    private func adjustZoom() {
+        let a = UIAlertController(title:"Zoom da Página",message:nil,preferredStyle:.actionSheet)
+        for n in [50,75,85,90,100,110,125,150,175,200,250,300] {
+            a.addAction(UIAlertAction(title:"\(n)%" + (Int((web.pageZoom*100).rounded()) == n ? " ✓" : ""),style:.default) { _ in
+                let zoom = Double(n)/100
+                UIView.transition(with:self.stage,duration:0.25,options:.transitionCrossDissolve) { self.web.pageZoom = zoom }
+                self.model.data.zoom[self.web.url?.host ?? ""] = zoom
+                self.persist()
+            })
+        }
+        a.addAction(UIAlertAction(title:"Cancelar",style:.cancel))
+        a.popoverPresentationController?.sourceView = bar
+        present(a,animated:true)
+    }
+}
+
+import PhotosUI
+private struct LaunchSite: Codable {
+    let id:UUID
+    let title:String
+    let url:URL
+    let full:Bool
+    var link:String { "velabrowser://site/" + id.uuidString }
+}
+private struct ShortcutEditor: View {
+    let item:LinkItem
+    @State var name:String
+    @State var full:Bool
+    @State private var selection: PhotosPickerItem?
+    @State private var photo:UIImage?
+    @State private var symbol = ""
+    @State private var result:LaunchSite?
+    @State private var share:URL?
+    @State private var failure = ""
+    @Environment(\.dismiss) private var dismiss
+    private var icon:some View {
+        ZStack {
+            if let photo {
+                Image(uiImage:photo).resizable().scaledToFill().frame(width:100,height:100).clipped()
+            } else if symbol.isEmpty { SiteIcon(link:item) }
+            else {
+                LinearGradient(colors:[Color.cyan,Color.blue,.indigo],startPoint:.topLeading,endPoint:.bottomTrailing)
+                Image(systemName:symbol).font(.system(size:48,weight:.semibold)).foregroundStyle(.white)
+            }
+        }.frame(width:100,height:100).clipShape(RoundedRectangle(cornerRadius:22))
+    }
+    private func save() {
+        let entry = LaunchSite(id:UUID(),title:name.trimmingCharacters(in:.whitespacesAndNewlines),url:item.url,full:full)
+        do {
+            let file = URL.applicationSupportDirectory.appendingPathComponent("site-"+entry.id.uuidString+".json")
+            try JSONEncoder().encode(entry).write(to:file,options:.atomic)
+            let renderer = ImageRenderer(content:icon)
+            renderer.scale = 5.12
+            let text = entry.title.components(separatedBy:CharacterSet.alphanumerics.union(.whitespaces).inverted).joined().prefix(40)
+            let png = URL.temporaryDirectory.appendingPathComponent((text.isEmpty ? "Vela" : String(text))+".png")
+            if let bytes = renderer.uiImage?.pngData() { try bytes.write(to:png,options:.atomic); share = png }
+            UIPasteboard.general.string = entry.link
+            withAnimation(.smooth) { result = entry }
+        } catch { failure = error.localizedDescription }
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing:8) {
+                        icon
+                        Text(name).font(.headline).lineLimit(1)
+                        Text(item.domain).font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity).padding(.vertical,12)
+                }
+                if let result {
+                    Section("Concluir no app Atalhos") {
+                        Text("1. Salve o ícone em Arquivos e copie o link abaixo.")
+                        if let share { ShareLink(item:share) { Label("Salvar ícone",systemImage:"square.and.arrow.up") } }
+                        Button("Copiar link do Vela") { UIPasteboard.general.string = result.link }
+                        Text("2. No app Atalhos, toque em +, adicione a ação Abrir URLs e cole o link no campo URL.")
+                        Text("3. Nos detalhes do atalho, toque em Adicionar à Tela de Início. Use o nome “" + result.title + "” e escolha o ícone salvo em Arquivos.")
+                        Button("Abrir Atalhos") {
+                            UIPasteboard.general.string = result.link
+                            UIApplication.shared.open(URL(string:"shortcuts://create-shortcut")!)
+                        }
+                    }
+                } else {
+                    Section("Atalho") {
+                        TextField("Nome",text:$name)
+                        Toggle("Abrir em tela cheia",isOn:$full)
+                    }
+                    Section("Ícone") {
+                        HStack {
+                            ForEach(["globe","star.fill","heart.fill","play.fill","music.note"],id:\.self) { sym in
+                                Button { photo = nil; symbol = sym } label: { Image(systemName:sym).frame(maxWidth:.infinity,minHeight:36) }
+                            }
+                        }.buttonStyle(.borderless)
+                        PhotosPicker(selection:$selection,matching:.images) { Label("Escolher foto",systemImage:"photo") }
+                            .onChange(of:selection) { _,value in
+                                Task { if let data = try? await value?.loadTransferable(type:Data.self) { photo = UIImage(data:data) } }
+                            }
+                        Button("Usar ícone do site") { selection = nil; photo = nil; symbol = "" }
+                    }
+                    Section {
+                        Button("Preparar atalho e copiar link") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+                    } footer: { Text("O iOS pede que você finalize no app Atalhos. O link abre este site no Vela deste iPhone.") }
+                }
+            }.navigationTitle("Tela de Início").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("OK") { dismiss() } } }
+        }
+    }
+}
+extension Browser {
+    private func editShortcut(_ item:LinkItem) {
+        guard ["https","http"].contains(item.url.scheme ?? "") else { return }
+        let screen = ShortcutEditor(item:item,name:item.title,full:true)
+        present(UIHostingController(rootView:screen),animated:true)
+    }
+    func receiveShortcut(_ url:URL) {
+        guard url.scheme == "velabrowser",url.host == "site",let id = UUID(uuidString:url.lastPathComponent),
+              let bytes = try? Data(contentsOf:URL.applicationSupportDirectory.appendingPathComponent("site-"+id.uuidString+".json")),
+              let site = try? JSONDecoder().decode(LaunchSite.self,from:bytes),site.id == id,
+              ["https","http"].contains(site.url.scheme ?? "") else { return }
+        guard prepared else { delayedLink = url; return }
+        view.endEditing(true)
+        if let grid { grid.willMove(toParent:nil); grid.view.removeFromSuperview(); grid.removeFromParent(); self.grid = nil }
+        menuView?.removeFromSuperview()
+        menuView = nil
+        menuBox = nil
+        if presentedViewController != nil { dismiss(animated:false) }
+        bar.alpha = immersive ? 0 : 1
+        if let existing = pages.first(where:{ ($0.view.url ?? $0.item.url) == site.url }) { switchTo(existing) }
+        else { newPage(LinkItem(site.url,site.title)) }
+        layout(site.full)
+        syncBar()
     }
 }
